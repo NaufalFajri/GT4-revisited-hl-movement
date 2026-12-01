@@ -1163,9 +1163,9 @@ void Session::publish(size_t i) {
         if (i < gx_.size()) {
             F rate = F();
             if (x.has_v && road_->length > 0) {
-                const F s(v), was(x.last_v), lap(road_->length), k60 = F::raw(0x42700000);
-                if (was <= s) rate = (was + lap * kHalf < s ? s - (was + lap) : s - was) * k60;
-                else rate = (s + lap * kHalf < was ? (s + lap) - was : s - was) * k60;
+                const F current_v(v), previous_v(x.last_v), lap(road_->length), k60 = F::raw(0x42700000);
+                if (previous_v <= current_v) rate = (previous_v + lap * kHalf < current_v ? current_v - (previous_v + lap) : current_v - previous_v) * k60;
+                else rate = (current_v + lap * kHalf < previous_v ? (current_v + lap) - previous_v : current_v - previous_v) * k60;
             }
             if ((!gt4_rules_ || prologue_) && !course_query_) cars_[i].f3e4 = F(v);
             gx_[i].near.course_rate = rate;
@@ -1217,6 +1217,12 @@ void Session::set_half_life_pose(size_t car, const race::Vec3& position, const r
     c.heading = F(heading + 3.14159265358979323846f);
     c.yaw_rate = F();
     rules::body_axes(c);
+    GroundHit road_hit;
+    const F road_at[3] = {c.pos.x, c.pos.z + F::raw(0x42C80000), -c.pos.y};
+    if (ground_->query(road_at, road_hit))
+        c.road_seg = s32(u32(u16(gt3r::s16(road_hit.cluster))) << 16 | u32(u16(road_hit.triangle)));
+    else
+        c.road_seg = -1;
     c.speed = F(velocity.x * forward.x + velocity.z * forward.z);
     c.lat_speed = F();
     publish(car);

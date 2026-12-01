@@ -60,6 +60,33 @@ course::Runway made_road() {
     return r;
 }
 
+course::Runway segmented_road() {
+    course::Runway r;
+    r.length = 200;
+    r.min = {-10, 0, 0}, r.max = {10, 3, 200};
+    auto quad = [&](float z0, float z1) {
+        const u16 b = u16(r.vertices.size());
+        for (const auto& [x, z] : {std::pair{-10.0f, z0}, std::pair{10.0f, z0}, std::pair{10.0f, z1}, std::pair{-10.0f, z1}}) {
+            course::Runway::Vertex v;
+            v.pos = {x, 0, z}, v.b = 255, v.c = 127;
+            r.vertices.push_back(v);
+        }
+        r.triangles.push_back({{b, u16(b + 2), u16(b + 1)}, 0, 0, 0});
+        r.triangles.push_back({{b, u16(b + 3), u16(b + 2)}, 0, 0, 0});
+    };
+    quad(0, 100);
+    quad(100, 200);
+    r.clusters = {{{0, 1}, 0, 2}, {{2, 3}, 2, 2}};
+    r.tree = {u8(128 + 31)};
+    r.tree_depth = 1;
+    r.checkpoints = {{{10, 0, 0}, {0, 0, 0}, {-10, 0, 0}, 150},
+                     {{10, 0, 50}, {0, 0, 50}, {-10, 0, 50}, 0},
+                     {{10, 0, 100}, {0, 0, 100}, {-10, 0, 100}, 50},
+                     {{10, 0, 150}, {0, 0, 150}, {-10, 0, 150}, 100}};
+    r.checkpoint_lookup = {0, 1, 2, 3};
+    return r;
+}
+
 db::SpecDb open_db(Disc& disc) {
     gt3r::Volume* vol = &disc.volume();
     return db::SpecDb(
@@ -175,6 +202,21 @@ TEST(sim_road_distance) {
     sim::RoadGround::WallHit w;
     CHECK(g.nearest_wall({14.5f, 3, 50}, 2, w) && std::fabs(w.distance - 0.5f) < 1e-3f && w.normal.x < -0.99f);
     CHECK(!g.nearest_wall({0, 3, 50}, 2, w));
+}
+
+TEST(sim_course_distance_follows_moved_road_segment) {
+    const course::Runway road = segmented_road();
+    const sim::RoadGround ground(road);
+    sim::GroundHit hit;
+    const gt3r::ee::F old_position[3] = {gt3r::ee::F(0), gt3r::ee::F(100), gt3r::ee::F(150)};
+    CHECK(ground.query(old_position, hit));
+    const s32 old_hint = s32(u32(u16(hit.cluster)) << 16 | u32(u16(hit.triangle)));
+    bool found = false;
+    const gt3r::ee::F moved_position[3] = {gt3r::ee::F(0), gt3r::ee::F(100), gt3r::ee::F(25)};
+    CHECK(ground.course_distance(moved_position, old_hint, &found) == gt3r::ee::F(0) && !found);
+    CHECK(ground.query(moved_position, hit));
+    const s32 updated_hint = s32(u32(u16(hit.cluster)) << 16 | u32(u16(hit.triangle)));
+    CHECK(ground.course_distance(moved_position, updated_hint, &found) > gt3r::ee::F(0) && found);
 }
 
 TEST(sim_program_unknown) {

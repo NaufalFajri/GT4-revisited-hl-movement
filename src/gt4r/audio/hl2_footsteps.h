@@ -17,6 +17,7 @@ public:
     Hl2Footsteps& operator=(const Hl2Footsteps&) = delete;
 
     void play(int surface, bool sprinting = false, bool landing = false);
+    void stop();
 
 private:
     bool load();

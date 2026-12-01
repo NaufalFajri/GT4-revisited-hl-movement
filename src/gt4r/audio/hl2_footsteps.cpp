@@ -93,4 +93,10 @@ void Hl2Footsteps::play(int surface, bool sprinting, bool landing) {
     }
 }
 
+void Hl2Footsteps::stop() {
+    if (!stream_) return;
+    if (!SDL_PauseAudioStreamDevice(stream_)) LOG_ERROR("HL2 footsteps pause failed: %s", SDL_GetError());
+    if (!SDL_ClearAudioStream(stream_)) LOG_ERROR("HL2 footsteps clear failed: %s", SDL_GetError());
+}
+
 } // namespace gt4r::audio

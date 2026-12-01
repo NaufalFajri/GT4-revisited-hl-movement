@@ -928,7 +928,7 @@ public:
         if (hl_movement_on_ == on) return true;
         hl_movement_on_ = on;
         world_->set_half_life_movement(on);
-        if (!on) hl_movement_.set_noclip(false);
+        if (!on) hl_movement_.set_noclip(false), hl_footsteps_.stop();
         hl_input_ = {}, hl_jump_press_pending_ = false;
         if (on) hl_movement_.reset(world_->cars()[0], world_->session()->ground());
         view_cut_ = true;
@@ -941,6 +941,7 @@ public:
         const bool on = !hl_movement_.noclip();
         hl_movement_.set_noclip(on);
         world_->set_half_life_noclip(on);
+        if (on) hl_footsteps_.stop();
         LOG_INFO("Drive: Half-Life noclip %s", on ? "enabled" : "disabled");
     }
     void set_half_life_input(const race::HalfLifeInput& input) {

@@ -101,6 +101,7 @@ jump boost, and automatic hopping. Bunnyhopping can use repeated wheel-down puls
 matching **A/D** strafes. For ABH, build forward speed, crouch-jump, turn 180 degrees in midair, release **W**, keep
 **Ctrl** held, then wheel down to jump again. Overhead clearance is not checked.
 Surface footsteps play while grounded, with a landing sound on each jump landing and a louder mix while sprinting.
+Footstep audio stops in noclip and when the Half-Life movement mode is disabled.
 The player's car is hidden and acts as the movement proxy;
 the race still supplies the track ground, walls, and surface material. Footstep WAVs are loaded from `hl2/` in the working
 directory, or from the folder named by `GT4R_HL2_SOUNDS`. The sound files are local assets and are not included in the repository.

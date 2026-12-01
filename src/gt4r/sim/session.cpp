@@ -1197,6 +1197,24 @@ void Session::set_posed(size_t car, bool on) {
     posed_[car] = on ? 1 : 0;
 }
 
+void Session::set_half_life_pose(size_t car, const race::Vec3& position, const race::Vec3& velocity, float heading) {
+    if (car >= cars_.size() || !gt4_rules_) return;
+    ex::Car& c = cars_[car];
+    const race::Vec3 forward{std::sin(heading), 0.0f, std::cos(heading)};
+    const float back = c.p.x54.host();
+    const float lift = (c.p.ride_height[0].host() + c.p.ride_height[1].host()) * 0.5f - c.p.cog_height.host();
+    const race::Vec3 cog{position.x + forward.x * back, position.y - lift, position.z + forward.z * back};
+    c.pos = {F(cog.x), F(-cog.z), F(cog.y)};
+    c.vel = {F(velocity.x), F(-velocity.z), F(velocity.y)};
+    c.pitch = c.roll = c.pitch_rate = c.roll_rate = F();
+    c.heading = F(heading + 3.14159265358979323846f);
+    c.yaw_rate = F();
+    rules::body_axes(c);
+    c.speed = F(velocity.x * forward.x + velocity.z * forward.z);
+    c.lat_speed = F();
+    publish(car);
+}
+
 void Session::pose(size_t car, const Session& from, size_t other) {
     if (car >= cars_.size() || other >= from.cars_.size()) return;
     poses_.resize(cars_.size());

@@ -12,6 +12,7 @@
 
 #include "base/log.h"
 #include "gt4r/audio/race_sound.h"
+#include "gt4r/audio/car_sound.h"
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/race_tables.h"
 #include "audio/audio_engine.h"
@@ -742,6 +743,15 @@ void RaceWorld::step(std::span<const race::CarInput> inputs, bool hold, bool pla
     }
 }
 
+void RaceWorld::set_half_life_movement(bool on) {
+    half_life_movement_ = on;
+    if (session_) session_->set_posed(0, on);
+}
+
+void RaceWorld::set_half_life_pose(const race::Vec3& position, const race::Vec3& velocity, float heading) {
+    if (half_life_movement_ && session_) session_->set_half_life_pose(0, position, velocity, heading);
+}
+
 const race::RailLine& RaceWorld::line() const {
     if (!line_) line_.emplace(line_job_.valid() ? line_job_.get() : race::RailLine(course_->road()));
     return *line_;
@@ -1125,7 +1135,14 @@ void RaceWorld::present(std::span<const race::CarState> cars, const audio::Sound
     effects_.step();
     if (camera && m.sound) {
         m.sound->set_more_cameras(m.more_cameras);
-        if (live && session_) m.sound->update(*session_, *camera, target);
+        if (live && session_ && !half_life_movement_) m.sound->update(*session_, *camera, target);
+        else if (live && session_ && half_life_movement_) {
+            std::vector<audio::CarSoundState> sounds;
+            sounds.reserve(cars.size());
+            for (const race::CarState& car : cars) sounds.push_back(audio::sound_state(car));
+            if (!sounds.empty()) sounds[0].live = false;
+            m.sound->update(sounds, *camera, target);
+        }
         else if (heard) m.sound->update(*heard, *camera, target);
         else m.sound->update(cars, *camera, target);
         // The pit scene of the car shown (0x3CFA98 through 0x35BE38): the stop's "tires on" bit (F +0x4B8 0x200) taken

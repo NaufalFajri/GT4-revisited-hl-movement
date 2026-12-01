@@ -28,6 +28,7 @@
 #include "gt4r/app/race_world.h"
 #include "gt4r/app/race_vr.h"
 #include "gt4r/audio/app_sound.h"
+#include "gt4r/audio/hl2_footsteps.h"
 #include "gt4r/audio/race_playlist.h"
 #include "gt4r/audio/race_sound.h"
 #include "gt4r/audio/sound_library.h"
@@ -40,6 +41,7 @@
 #include "gt4r/input/race_feedback.h"
 #include "gt4r/race/display_mode_prologue.h"
 #include "gt4r/race/drive_camera.h"
+#include "gt4r/race/half_life_movement.h"
 #include "gt4r/race/race_flow.h"
 #include "gt4r/race/split_lists.h"
 #include "gt4r/race/rail_simulation.h"
@@ -921,6 +923,23 @@ public:
         if (!setup_.player_condition || !c || *c == *setup_.player_condition) return;
         setup_.player_condition = c, world_->set_condition(0, c), stale_ = true;
     }
+    bool set_half_life_movement(bool on) {
+        if (on && (!world_->session() || !world_->session()->gt4_rules() || world_->cars().empty())) return false;
+        if (hl_movement_on_ == on) return true;
+        hl_movement_on_ = on;
+        world_->set_half_life_movement(on);
+        hl_input_ = {}, hl_jump_press_pending_ = false;
+        if (on) hl_movement_.reset(world_->cars()[0], world_->session()->ground());
+        view_cut_ = true;
+        LOG_INFO("Drive: Half-Life movement %s", on ? "enabled" : "disabled");
+        return true;
+    }
+    bool half_life_movement() const { return hl_movement_on_; }
+    void set_half_life_input(const race::HalfLifeInput& input) {
+        hl_jump_press_pending_ = hl_jump_press_pending_ || input.jump_pressed;
+        hl_input_ = input;
+        hl_input_.jump_pressed = hl_jump_press_pending_;
+    }
     const WorldSetup& world_setup() const { return world_->setup(); }
     // What the player chose for his car (the next run's).
     void set_player(const RaceWorld::PlayerChoice& c) { stale_ = world_->set_player(c) || stale_; }
@@ -1319,6 +1338,15 @@ public:
                 inputs_[0].pad = &lesson_pads_->pads[lesson_at_];
             }
             ++lesson_at_;
+        }
+        if (hl_movement_on_ && !hold && !auto_drive && !watched_ && !setup_.auto_drive && !demo_run_ && !menu_scene_) {
+            if (const sim::Session* session = world_->session(); session && session->gt4_rules()) {
+                const race::HalfLifeMotion motion = hl_movement_.step(hl_input_, session->ground(), kStep);
+                world_->set_half_life_pose(motion.position, motion.velocity, motion.heading);
+                if (motion.landed) hl_footsteps_.play(motion.surface, hl_input_.sprint, true);
+                else if (motion.footstep) hl_footsteps_.play(motion.surface, hl_input_.sprint);
+                hl_input_.look_x = hl_input_.look_y = 0, hl_input_.jump_pressed = false, hl_jump_press_pending_ = false;
+            }
         }
         // Prologue's license test ended: its driver drives on or stops the car, the other cars' drive on (license_prologue.h).
         if (gt3_road_ && is_license(setup_.sequence) && flow_.player_finished() && !run_ended_) {
@@ -2783,6 +2811,16 @@ public:
             pose.eye = {e[0], e[1], e[2]};
             pose.view = render::look_at(pose.eye, {e[3], e[4], e[5]}, {e[6], e[7], e[8]});
         }
+        if (hl_movement_on_ && f == 0) {
+            const race::Vec3 direction = hl_movement_.view_direction();
+            pose.eye = {me.position.x, me.position.y + hl_movement_.view_height(), me.position.z};
+            pose.view = render::look_at(pose.eye, {pose.eye.x + direction.x, pose.eye.y + direction.y, pose.eye.z + direction.z}, {0, 1, 0});
+            pose.fov = 1.57079633f;
+            pose.near = race::kScreenNear;
+            pose.body_hidden = true;
+            pose.on_board = true;
+            pose.heard_in_car = false;
+        }
         return pose;
     }
 
@@ -3109,6 +3147,11 @@ private:
     bool recording_ = false;
     std::optional<std::array<u8, 0x40>> bspec_start_; // the B-spec driver's record at the run's start
     race::PadRecord player_frame_; // the player's frame of this step (inputs_[0].pad)
+    race::HalfLifeMovement hl_movement_;
+    race::HalfLifeInput hl_input_;
+    bool hl_jump_press_pending_ = false;
+    audio::Hl2Footsteps hl_footsteps_;
+    bool hl_movement_on_ = false;
     race::DriveCamera camera_;
     race::ReplayScript replay_script_;
     race::ReplayCamera replay_camera_;
@@ -3603,6 +3646,18 @@ public:
         // (The time from the last frame's drawing to this update: its present and the events.)
         if (render_end_ns_) outside_ns_ = SDL_GetTicksNS() - render_end_ns_;
         const MenuInput& m = app.menu();
+        if (race_ && race_->half_life_movement()) {
+            race::HalfLifeInput input;
+            input.forward = float(hl_keys_[SDL_SCANCODE_W]) - float(hl_keys_[SDL_SCANCODE_S]);
+            input.side = float(hl_keys_[SDL_SCANCODE_D]) - float(hl_keys_[SDL_SCANCODE_A]);
+            input.jump = hl_keys_[SDL_SCANCODE_SPACE];
+            input.jump_pressed = hl_jump_pressed_;
+            input.crouch = hl_keys_[SDL_SCANCODE_LCTRL] || hl_keys_[SDL_SCANCODE_RCTRL];
+            input.sprint = hl_keys_[SDL_SCANCODE_LSHIFT] || hl_keys_[SDL_SCANCODE_RSHIFT];
+            input.look_x = hl_look_x_, input.look_y = hl_look_y_;
+            race_->set_half_life_input(input);
+            hl_look_x_ = hl_look_y_ = 0, hl_jump_pressed_ = false;
+        }
         if (race_) {
             const auto word = [&](const char* key, const char* otherwise) { return gt3r::to_lower(app.config().get("cameras", key).value_or(otherwise)); };
             race_->set_view_options(word("race_views", "original") == "all", word("in_car_shake", "on") != "off");
@@ -3828,6 +3883,26 @@ public:
     // Another window in front: the player's input stops coming, so the race he drives waits (with the motors and the wheel
     // still), unless his controllers are read in the background.
     void on_event(App& app, const SDL_Event& e) override {
+        if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) {
+            const int scancode = int(e.key.scancode);
+            if (scancode >= 0 && scancode < SDL_SCANCODE_COUNT) hl_keys_[size_t(scancode)] = e.type == SDL_EVENT_KEY_DOWN;
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_F6 && playing() && !online_) {
+                const bool on = !race_->half_life_movement();
+                if (!race_->set_half_life_movement(on)) {
+                    LOG_WARN("Half-Life movement is available only in a live Gran Turismo 4 race");
+                    return;
+                }
+                hl_keys_.fill(false);
+                hl_look_x_ = hl_look_y_ = 0, hl_jump_pressed_ = false;
+                if (SDL_Window* window = SDL_GetKeyboardFocus())
+                    if (!SDL_SetWindowRelativeMouseMode(window, on)) LOG_WARN("Half-Life mouse look unavailable: %s", SDL_GetError());
+            }
+        } else if (e.type == SDL_EVENT_MOUSE_MOTION && race_ && race_->half_life_movement() && playing()) {
+            hl_look_x_ -= e.motion.xrel, hl_look_y_ += e.motion.yrel;
+        } else if (e.type == SDL_EVENT_MOUSE_WHEEL && race_ && race_->half_life_movement() && playing()) {
+            const float wheel_y = e.wheel.y * (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f);
+            if (wheel_y < 0) hl_jump_pressed_ = true;
+        }
 #if GT3R_XR
         if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND && app.xr() && playing() && !online_) { // (a headset's system menu came up: app_xr.cpp)
             feedback_.stop(app.input(), 0);
@@ -3835,6 +3910,12 @@ public:
             return;
         }
 #endif
+        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            hl_keys_.fill(false);
+            hl_look_x_ = hl_look_y_ = 0, hl_jump_pressed_ = false;
+            if (race_ && race_->half_life_movement())
+                if (SDL_Window* window = SDL_GetKeyboardFocus()) SDL_SetWindowRelativeMouseMode(window, false);
+        }
         if (e.type != SDL_EVENT_WINDOW_FOCUS_LOST || !playing() || online_) return;
         SDL_Window* window = SDL_GetWindowFromID(e.window.windowID);
         if (window && (SDL_GetWindowFlags(window) & SDL_WINDOW_NOT_FOCUSABLE)) return; // (a scripted run's)
@@ -6064,6 +6145,9 @@ private:
     std::vector<db::CourseEntry> courses_;
     int course_sel_ = 0, car_sel_ = 0, column_ = 0;
     RowPointer mouse_; // Drive's lists'
+    std::array<bool, SDL_SCANCODE_COUNT> hl_keys_{};
+    float hl_look_x_ = 0, hl_look_y_ = 0;
+    bool hl_jump_pressed_ = false;
     std::unique_ptr<Race> race_;
     OnlineRaceUi online_ui_;
     bool online_left_ = false, pause_leaving_ = false; // an online race left before its end; the pause window asks

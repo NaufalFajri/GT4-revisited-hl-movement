@@ -91,6 +91,18 @@ page's own key (the game's capital and small letters as its keyboard gives them)
 Enter; its keys can also be chosen with the arrows, or tapped on a phone (whose own keyboard stays closed). F11 switches full screen (remembered), F12 saves a screenshot in `screenshots/` in the data folder. The
 mouse's arrow goes after two seconds without it.
 
+In an offline Gran Turismo 4 race, **F6** toggles the experimental first-person Half-Life movement mode. **WASD** move,
+hold **Shift** to sprint, hold **Space** or scroll the mouse wheel down to jump, hold **Ctrl** to crouch, and move the mouse
+to look. Crouching lowers the view and reduces movement speed. Holding **Space** automatically jumps on landing; wheel-down
+jumps are buffered briefly if they happen in midair. The movement adapts PBCharacterMovement's acceleration, braking,
+jump boost, and automatic hopping. Bunnyhopping can use repeated wheel-down pulses with left/right mouse movement and
+matching **A/D** strafes. For ABH, build forward speed, crouch-jump, turn 180 degrees in midair, release **W**, keep
+**Ctrl** held, then wheel down to jump again. Overhead clearance is not checked.
+Surface footsteps play while grounded, with a landing sound on each jump landing and a louder mix while sprinting.
+The player's car is hidden and acts as the movement proxy;
+the race still supplies the track ground, walls, and surface material. Footstep WAVs are loaded from `hl2/` in the working
+directory, or from the folder named by `GT4R_HL2_SOUNDS`. The sound files are local assets and are not included in the repository.
+
 **The game's own Options** work as the console's, but for the controller pages: the button configurations (every pad's and
 wheel's, both players'), *Vibration* and *Steering* show a **Controller Settings** button instead of their table (Cross,
 Select, a click or a tap). It opens our Controls, which holds what those pages set: for that page's player (the first

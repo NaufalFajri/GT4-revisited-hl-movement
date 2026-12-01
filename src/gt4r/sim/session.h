@@ -323,6 +323,9 @@ public:
     // phases 1 .. 12 and 15 .. 22 but keeps it in the collision step, whose result for it is thrown away (its
     // body moves along the posed motion), and in phase 14 (the others' slipstream).
     void set_posed(size_t car, bool on);
+    // The local first-person movement mode supplies the player's kinematic pose, bypassing its vehicle phases while keeping it
+    // as a collision proxy for the other cars.
+    void set_half_life_pose(size_t car, const race::Vec3& position, const race::Vec3& velocity, float heading);
     bool posed(size_t car) const { return car < posed_.size() && posed_[car] != 0; }
     // Car `car`'s record from car `other` of another session (its prediction, run on one car alone): all of it but what the
     // race here keeps (the index, the laps, the place, the race's end, the ghost flag, who is near it).

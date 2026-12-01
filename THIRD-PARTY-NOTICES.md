@@ -6,6 +6,7 @@ Revisited's engine and includes the components below; their notices follow.
 | Component | Version | License | Used for |
 |---|---|---|---|
 | [GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited) (the engine) | the `engine/gt3r` submodule | MIT | the engine GT4 Revisited runs on |
+| [PBCharacterMovement](https://github.com/ProjectBorealis/PBCharacterMovement) | local reference | MIT (text below) | adapted HL2 movement, jump-boost, and automatic-hopping behavior |
 | [SDL 3](https://libsdl.org) | 3.4.12 (the VR builds: its development branch at the engine's pinned commit) | zlib | windows, input, controllers, sound, the GPU, the VR headset's session; built in (Windows: `SDL3.dll`) |
 | [zlib](https://zlib.net) | 1.3.1 (or the system's) | zlib | the disc's compressed files |
 | [libchdr](https://github.com/rtissera/libchdr) | 0.3.0 | BSD-3-Clause | reading `.chd` disc images |
@@ -24,6 +25,32 @@ Revisited's engine and includes the components below; their notices follow.
 SDL, zlib, libchdr with its dependencies and the OpenXR loader are fetched at build time from pinned versions and
 are not part of this repository; the texts below are those of the pinned versions. The fonts'
 licenses and ANGLE's ship beside the program as the files named above.
+
+## PBCharacterMovement
+
+The Half-Life movement controller adapts movement and jump behavior.
+
+MIT License
+
+Copyright (c) 2019-2025 Project Borealis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## GT3 Revisited
 

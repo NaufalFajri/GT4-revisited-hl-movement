@@ -93,7 +93,9 @@ mouse's arrow goes after two seconds without it.
 
 In an offline Gran Turismo 4 race, **F6** toggles the experimental first-person Half-Life movement mode. **WASD** move,
 hold **Shift** to sprint, hold **Space** or scroll the mouse wheel down to jump, hold **Ctrl** to crouch, and move the mouse
-to look. Crouching lowers the view and reduces movement speed. Holding **Space** automatically jumps on landing; wheel-down
+to look. Press **V** to toggle noclip; while noclipping, **WASD** fly relative to the view, **Space** rises, **Ctrl** descends,
+and **Shift** flies faster. Noclip ignores track and car collisions and gravity. Crouching lowers the view and reduces
+movement speed outside noclip. Holding **Space** automatically jumps on landing; wheel-down
 jumps are buffered briefly if they happen in midair. The movement adapts PBCharacterMovement's acceleration, braking,
 jump boost, and automatic hopping. Bunnyhopping can use repeated wheel-down pulses with left/right mouse movement and
 matching **A/D** strafes. For ABH, build forward speed, crouch-jump, turn 180 degrees in midair, release **W**, keep

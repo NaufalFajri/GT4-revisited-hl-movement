@@ -928,6 +928,7 @@ public:
         if (hl_movement_on_ == on) return true;
         hl_movement_on_ = on;
         world_->set_half_life_movement(on);
+        if (!on) hl_movement_.set_noclip(false);
         hl_input_ = {}, hl_jump_press_pending_ = false;
         if (on) hl_movement_.reset(world_->cars()[0], world_->session()->ground());
         view_cut_ = true;
@@ -935,6 +936,13 @@ public:
         return true;
     }
     bool half_life_movement() const { return hl_movement_on_; }
+    void toggle_half_life_noclip() {
+        if (!hl_movement_on_) return;
+        const bool on = !hl_movement_.noclip();
+        hl_movement_.set_noclip(on);
+        world_->set_half_life_noclip(on);
+        LOG_INFO("Drive: Half-Life noclip %s", on ? "enabled" : "disabled");
+    }
     void set_half_life_input(const race::HalfLifeInput& input) {
         hl_jump_press_pending_ = hl_jump_press_pending_ || input.jump_pressed;
         hl_input_ = input;
@@ -3896,6 +3904,9 @@ public:
                 hl_look_x_ = hl_look_y_ = 0, hl_jump_pressed_ = false;
                 if (SDL_Window* window = SDL_GetKeyboardFocus())
                     if (!SDL_SetWindowRelativeMouseMode(window, on)) LOG_WARN("Half-Life mouse look unavailable: %s", SDL_GetError());
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_V && playing() && !online_ && race_ &&
+                       race_->half_life_movement()) {
+                race_->toggle_half_life_noclip();
             }
         } else if (e.type == SDL_EVENT_MOUSE_MOTION && race_ && race_->half_life_movement() && playing()) {
             hl_look_x_ -= e.motion.xrel, hl_look_y_ += e.motion.yrel;

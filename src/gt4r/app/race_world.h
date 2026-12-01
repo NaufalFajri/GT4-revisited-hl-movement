@@ -326,6 +326,7 @@ public:
 
     void set_cars_hidden(bool on) { cars_hidden_ = on; } // (a lesson's guide film: the course alone)
     void set_half_life_movement(bool on);
+    void set_half_life_noclip(bool on);
     void set_half_life_pose(const race::Vec3& position, const race::Vec3& velocity, float heading);
     // The best lap's ghost (screen_race.cpp): the player's car once more, drawn see-through at a state of its own, no shadow,
     // no driver, no sound; none: not drawn.

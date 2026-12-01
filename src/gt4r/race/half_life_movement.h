@@ -27,6 +27,8 @@ struct HalfLifeMotion {
 class HalfLifeMovement {
 public:
     void reset(const CarState& car, const sim::RoadGround& ground);
+    void set_noclip(bool on);
+    bool noclip() const { return noclip_; }
     HalfLifeMotion step(const HalfLifeInput& input, const sim::RoadGround& ground, float dt);
     Vec3 view_direction() const;
     float view_height() const;
@@ -35,7 +37,7 @@ private:
     Vec3 position_, velocity_;
     float heading_ = 0, pitch_ = 0, step_distance_ = 0, jump_buffer_seconds_ = 0;
     int surface_ = 0;
-    bool grounded_ = false, crouched_ = false, initialized_ = false;
+    bool grounded_ = false, crouched_ = false, noclip_ = false, initialized_ = false;
 };
 
 } // namespace gt4r::race

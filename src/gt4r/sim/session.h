@@ -326,6 +326,7 @@ public:
     // The local first-person movement mode supplies the player's kinematic pose, bypassing its vehicle phases while keeping it
     // as a collision proxy for the other cars.
     void set_half_life_pose(size_t car, const race::Vec3& position, const race::Vec3& velocity, float heading);
+    void set_half_life_noclip(size_t car, bool on);
     bool posed(size_t car) const { return car < posed_.size() && posed_[car] != 0; }
     // Car `car`'s record from car `other` of another session (its prediction, run on one car alone): all of it but what the
     // race here keeps (the index, the laps, the place, the race's end, the ghost flag, who is near it).
@@ -468,6 +469,7 @@ private:
     float pending_ = 0;
     u64 steps_ = 0;
     std::vector<u8> posed_;
+    std::vector<u8> posed_noclip_;
     std::vector<Shown> shown_;
     std::vector<CarContact> car_contacts_;
     struct Pose { // a posed car's record for the end of the coming step

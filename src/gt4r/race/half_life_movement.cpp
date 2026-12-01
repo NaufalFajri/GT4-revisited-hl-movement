@@ -25,6 +25,8 @@ constexpr float kGroundBrakingDeceleration = 190.5f / 100.0f;
 constexpr float kGravity = 1143.0f / 100.0f;
 constexpr float kJumpSpeed = 304.8f / 100.0f;
 constexpr float kMaxVelocity = 6667.5f / 100.0f;
+constexpr float kNoclipSpeed = 320.0f * 5.0f / 100.0f;
+constexpr float kNoclipAcceleration = 5.0f;
 constexpr float kPlayerRadius = 0.35f;
 constexpr float kStepLength = 1.7f;
 constexpr float kBackwardBoostAngle = 0.6981f;
@@ -43,7 +45,7 @@ void HalfLifeMovement::reset(const CarState& car, const sim::RoadGround& ground)
     heading_ = std::atan2(car.forward.x, car.forward.z);
     pitch_ = step_distance_ = jump_buffer_seconds_ = 0;
     surface_ = 0;
-    grounded_ = crouched_ = false;
+    grounded_ = crouched_ = noclip_ = false;
     sim::GroundHit hit;
     if (ground.cast_down({position_.x, position_.y + 100.0f, position_.z}, hit) && std::fabs(position_.y - hit.point.y) < 1.0f) {
         position_.y = hit.point.y;
@@ -52,6 +54,12 @@ void HalfLifeMovement::reset(const CarState& car, const sim::RoadGround& ground)
         surface_ = sim::surface_index(hit.material, hit.flags);
     }
     initialized_ = true;
+}
+
+void HalfLifeMovement::set_noclip(bool on) {
+    noclip_ = on;
+    jump_buffer_seconds_ = 0;
+    if (on) grounded_ = false;
 }
 
 HalfLifeMotion HalfLifeMovement::step(const HalfLifeInput& input, const sim::RoadGround& ground, float dt) {
@@ -72,6 +80,41 @@ HalfLifeMotion HalfLifeMovement::step(const HalfLifeInput& input, const sim::Roa
     wish_x *= move_scale, wish_z *= move_scale;
     const float max_speed = crouched_ ? kCrouchSpeed : input.sprint ? kSprintSpeed : kNormalSpeed;
     const float wish_speed = max_speed * std::min(wish_length, 1.0f);
+
+    if (noclip_) {
+        const float sin_pitch = std::sin(pitch_), cos_pitch = std::cos(pitch_);
+        const Vec3 forward{forward_x * cos_pitch, sin_pitch, forward_z * cos_pitch};
+        const Vec3 right{-forward_z, 0, forward_x};
+        const Vec3 up{-forward_x * sin_pitch, cos_pitch, -forward_z * sin_pitch};
+        Vec3 wish = add(scale(forward, input.forward), scale(right, input.side));
+        wish = add(wish, scale(up, float(input.jump) - float(input.crouch)));
+        const float magnitude = length(wish);
+        const float noclip_speed = kNoclipSpeed * (input.sprint ? 2.0f : 1.0f);
+        const float noclip_wish_speed = std::min(magnitude * noclip_speed, noclip_speed);
+        if (magnitude > 0 && noclip_wish_speed > 0) {
+            const Vec3 wish_direction = scale(wish, 1.0f / magnitude);
+            const float add_speed = noclip_wish_speed - dot(velocity_, wish_direction);
+            if (add_speed > 0) {
+                const float acceleration = std::min(add_speed, kNoclipAcceleration * noclip_wish_speed * dt);
+                velocity_ = add(velocity_, scale(wish_direction, acceleration));
+            }
+        }
+        const float speed = length(velocity_);
+        if (speed < 1.0f) {
+            velocity_ = {};
+        } else {
+            const float control = std::max(speed, noclip_speed * 0.25f);
+            const float new_speed = std::max(0.0f, speed - control * kGroundFriction * dt);
+            velocity_ = scale(velocity_, new_speed / speed);
+        }
+        velocity_.x = std::clamp(velocity_.x, -kMaxVelocity, kMaxVelocity);
+        velocity_.y = std::clamp(velocity_.y, -kMaxVelocity, kMaxVelocity);
+        velocity_.z = std::clamp(velocity_.z, -kMaxVelocity, kMaxVelocity);
+        position_ = add(position_, scale(velocity_, dt));
+        grounded_ = false;
+        step_distance_ = 0;
+        return {position_, velocity_, heading_, surface_, false, false, false};
+    }
 
     if (grounded_) {
         const float horizontal_speed = std::hypot(velocity_.x, velocity_.z);

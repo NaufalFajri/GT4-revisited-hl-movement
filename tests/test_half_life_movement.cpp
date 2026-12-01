@@ -193,3 +193,27 @@ TEST(half_life_movement_holds_jump_for_bunnyhop) {
 
     CHECK(takeoffs >= 2);
 }
+
+TEST(half_life_movement_noclip_ignores_gravity_and_ground) {
+    const course::Runway road = flat_road(3);
+    const sim::RoadGround ground(road);
+    race::HalfLifeMovement movement;
+    movement.reset(character_start(), ground);
+    movement.set_noclip(true);
+
+    race::HalfLifeInput input;
+    input.forward = 1;
+    input.jump = true;
+    race::HalfLifeMotion state;
+    for (int i = 0; i < 30; ++i) state = movement.step(input, ground, 1.0f / 60.0f);
+    CHECK(movement.noclip());
+    CHECK(state.position.y > 1.0f && state.position.z > 1.0f);
+    CHECK(!state.grounded && !state.landed && !state.footstep);
+
+    input = {};
+    const float vertical_speed = movement.step(input, ground, 1.0f / 60.0f).velocity.y;
+    CHECK(vertical_speed > 0);
+    movement.set_noclip(false);
+    state = movement.step(input, ground, 1.0f / 60.0f);
+    CHECK(!movement.noclip() && state.velocity.y < vertical_speed);
+}

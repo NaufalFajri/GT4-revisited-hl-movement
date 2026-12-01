@@ -748,6 +748,10 @@ void RaceWorld::set_half_life_movement(bool on) {
     if (session_) session_->set_posed(0, on);
 }
 
+void RaceWorld::set_half_life_noclip(bool on) {
+    if (half_life_movement_ && session_) session_->set_half_life_noclip(0, on);
+}
+
 void RaceWorld::set_half_life_pose(const race::Vec3& position, const race::Vec3& velocity, float heading) {
     if (half_life_movement_ && session_) session_->set_half_life_pose(0, position, velocity, heading);
 }

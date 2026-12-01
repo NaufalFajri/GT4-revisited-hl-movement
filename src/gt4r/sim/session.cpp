@@ -755,7 +755,7 @@ void Session::collide() {
         b.hint = c.road_seg;
         collide::CarIn& in = body_cars_[i];
         in.dt = c.dt;
-        in.ghost = c.ghost != 0;
+        in.ghost = c.ghost != 0 || (i < posed_noclip_.size() && posed_noclip_[i] != 0);
         in.player = c.control == 0 && c.driver_kind == 0;
         // F +0x45C, the steering's value as the input phase (0x349FD0) leaves it; Prologue's 0x348800 of the command
         if (gt4_rules_) in.steer = gx_[i].input.steer_view;
@@ -1193,8 +1193,15 @@ void Session::publish(size_t i) {
 
 void Session::set_posed(size_t car, bool on) {
     if (car >= cars_.size()) return;
-    posed_.resize(cars_.size(), 0), shown_.resize(cars_.size());
+    posed_.resize(cars_.size(), 0), posed_noclip_.resize(cars_.size(), 0), shown_.resize(cars_.size());
     posed_[car] = on ? 1 : 0;
+    if (!on) posed_noclip_[car] = 0;
+}
+
+void Session::set_half_life_noclip(size_t car, bool on) {
+    if (car >= cars_.size() || !posed(car)) return;
+    posed_noclip_.resize(cars_.size(), 0);
+    posed_noclip_[car] = on ? 1 : 0;
 }
 
 void Session::set_half_life_pose(size_t car, const race::Vec3& position, const race::Vec3& velocity, float heading) {

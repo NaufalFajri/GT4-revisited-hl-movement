@@ -121,6 +121,18 @@ void CarVisual::build_gt3(ByteSpan file_in, const Options& opt, const std::strin
             body.compute_bounds();
             min_ = {body.bounds_min[0], body.bounds_min[1], body.bounds_min[2]};
             max_ = {body.bounds_max[0], body.bounds_max[1], body.bounds_max[2]};
+            // GT3/GTC cars store only [0]=bumper/in-car and [1]=chase, whereas GT4 DriveCamera reads [5]=chase and [20]=roof.
+            if (mounts_.size() >= 2 && (mounts_.size() <= 5 || mounts_[5].flags == 0)) {
+                if (mounts_.size() <= 5) mounts_.resize(6);
+                mounts_[5] = mounts_[1];
+                if (mounts_[5].flags == 0) mounts_[5].flags = 2;
+            }
+            if (mounts_.size() <= 20 || mounts_[20].flags == 0) {
+                if (mounts_.size() <= 20) mounts_.resize(21);
+                mounts_[20].pos = {0.0f, max_.y + 0.15f, -0.2f};
+                mounts_[20].zoom = 2.0503f;
+                mounts_[20].flags = 1;
+            }
             for (const scene::Mesh& mesh : body.meshes) lods_ = std::max(lods_, mesh.lod + 1);
             for (int w = 0; w < 4; ++w) {
                 if (wheels[size_t(w)].meshes.empty()) continue;

@@ -333,12 +333,12 @@ scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::strin
 
 CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan file, ByteSpan pat, const CarSpec& spec, const Options& opt, const std::string& name)
     : spec_(spec), ctx_(&ctx) {
+    reflection_by_draw_ = opt.reflection_by_draw, reflection_c0_ = opt.reflection_c0, reflection_c1_ = opt.reflection_c1;
+    lamp_level_ = opt.lamp_level;
     if (!car::CarFile::is_car(file) && is_gt3_car(file)) {
         build_gt3(file, opt, name); // (Prologue's cars)
         return;
     }
-    reflection_by_draw_ = opt.reflection_by_draw, reflection_c0_ = opt.reflection_c0, reflection_c1_ = opt.reflection_c1;
-    lamp_level_ = opt.lamp_level;
     const car::CarFile c = car::CarFile::parse(file);
     if (c.body_paint && c.body_paint < file.size()) pat = file.subspan(c.body_paint);
     Bytes painted;

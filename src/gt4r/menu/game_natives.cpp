@@ -195,8 +195,10 @@ db::SpecDb* Database::get(const RuntimeConfig& config) {
         language = want;
         db = std::make_unique<db::SpecDb>(rt->reader(), [list](const std::string& dir) { return list(!dir.empty() && dir.back() == '/' ? dir : dir + "/"); }, language);
         db->set_names(names.makers, names.tuners, names.countries); // (a mod car's maker by its name; the mods' makers numbered after them)
-        if (config.gt3_bridge && !db->prologue())
+        if (config.gt3_bridge && !db->prologue()) {
             db->add_extra_cars(config.gt3_bridge->build_mod_cars(*db, db->makers()));
+            db->add_extra_courses(config.gt3_bridge->build_courses(*db));
+        }
         use_mod_makers(*this);
         cars = db->cars();
         for (size_t i = 0; i < cars.size(); ++i) by_label[cars[i].label] = i;
@@ -992,7 +994,11 @@ g.method("menuRef", [s](Vm&, const Value&, Args a) {
         else s->available_cars.erase(arg_text(a, 0));
         return Value{};
     });
-    g.method("isCourseAvailable", [s](Vm&, const Value&, Args a) { return number(s->all_available || s->available_courses.count(arg_text(a, 0)) > 0); });
+    g.method("isCourseAvailable", [s, self = this](Vm&, const Value&, Args a) {
+        const std::string label = arg_text(a, 0);
+        if (self->rt.config().gt3_bridge && self->rt.config().gt3_bridge->find_course(label)) return number(1);
+        return number(s->all_available || s->available_courses.count(label) > 0);
+    });
     g.method("setCourseAvailable", [s](Vm&, const Value&, Args a) {
         if (arg_int(a, 1, 1)) s->available_courses.insert(arg_text(a, 0));
         else s->available_courses.erase(arg_text(a, 0));
@@ -1596,6 +1602,7 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
     rt.vm().after_load = [g = n.get(), r](Vm& vm, const std::string& name, const std::shared_ptr<script::Module>& into) {
         if (name.size() >= 8 && name.compare(name.size() - 8, 8, "_carlist") == 0) add_mod_cars_to_lists(*g, into);
         add_mod_makers_to_menus(*g); // (once Gran Turismo mode's script made its NationData)
+        add_mod_courses_to_lists(*g);
         shorten_tune_shop_wait(*r, vm);
     };
     // Japan's program keeps the units by a language (GameState::unit_language): a new game's the console's language.

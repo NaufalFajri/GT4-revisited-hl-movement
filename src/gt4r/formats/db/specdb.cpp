@@ -1,5 +1,6 @@
 #include "gt4r/formats/db/specdb.h"
 
+#include "gt4r/disc/gt3_bridge.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/formats/db/mod_makers.h"
 #include "gt4r/formats/db/specdb_prologue.h"
@@ -391,6 +392,131 @@ std::vector<std::string> SpecDb::remove_cars_with_prefix(std::string_view file_p
     return r.cars;
 }
 
+const std::vector<gt4r::BridgedCourseDef>& SpecDb::extra_courses() const { return extra_courses_; }
+
+void SpecDb::extend_extra_courses_table(const std::string& name, Table& t) {
+    if (extra_courses_.empty()) return;
+    if (name == "COURSE") {
+        std::vector<std::pair<u32, Bytes>> rows;
+        for (const gt4r::BridgedCourseDef& c : extra_courses_) {
+            const auto it = extra_course_ids_.find(c.label);
+            if (it == extra_course_ids_.end() || !t.row(it->second).empty()) continue;
+            Bytes row = extra_course_template_;
+            if (row.size() < 0x18) row.assign(0x18, 0);
+            if (extra_course_attr_idx_) {
+                row[0x08] = u8(extra_course_attr_idx_);
+                row[0x09] = u8(extra_course_attr_idx_ >> 8);
+                row[0x0A] = u8(extra_course_attr_idx_ >> 16);
+                row[0x0B] = u8(extra_course_attr_idx_ >> 24);
+            }
+            row[0x10] = c.surface == 2 ? 2 : 0;
+            row[0x11] = 6; // max 6 cars
+            rows.emplace_back(it->second, std::move(row));
+        }
+        if (!rows.empty()) t.add_rows(std::move(rows));
+    } else if (name.rfind("COURSE_NAME_", 0) == 0) {
+        const std::string pool_name = name.substr(12) + "_StrDB";
+        const Strings* pool = strings(pool_name);
+        if (!pool) return;
+        std::vector<std::pair<u32, Bytes>> rows;
+        for (size_t i = 0; i < extra_courses_.size(); ++i) {
+            const auto it = extra_course_ids_.find(extra_courses_[i].label);
+            if (it == extra_course_ids_.end() || !t.row(it->second).empty()) continue;
+            u32 idx = 0;
+            for (size_t k = 0; k < pool->strings.size(); ++k) {
+                if (pool->strings[k] == extra_courses_[i].name) {
+                    idx = u32(k);
+                    break;
+                }
+            }
+            Bytes row(4, 0);
+            row[0] = u8(idx), row[1] = u8(idx >> 8), row[2] = u8(idx >> 16), row[3] = u8(idx >> 24);
+            rows.emplace_back(it->second, std::move(row));
+        }
+        if (!rows.empty()) t.add_rows(std::move(rows));
+    }
+}
+
+void SpecDb::extend_extra_courses_labels(const std::string& name, Labels& l) {
+    if (name != "COURSE" || extra_courses_.empty()) return;
+    for (const gt4r::BridgedCourseDef& c : extra_courses_) {
+        const auto it = extra_course_ids_.find(c.label);
+        if (it == extra_course_ids_.end() || l.id(c.label)) continue;
+        l.entries.emplace_back(c.label, it->second);
+    }
+}
+
+void SpecDb::extend_extra_courses_strings(const std::string& name, Strings& s) {
+    if (extra_courses_.empty()) return;
+    if (name.size() > 6 && name.compare(name.size() - 6, 6, "_StrDB") == 0) {
+        for (const gt4r::BridgedCourseDef& c : extra_courses_) s.strings.push_back(c.name);
+    }
+}
+
+std::vector<std::string> SpecDb::add_extra_courses(std::vector<gt4r::BridgedCourseDef> defs) {
+    prepare_mods();
+    if (prologue_ || defs.empty()) return {};
+    u32 next_id = 1;
+    if (const Labels* l = labels("COURSE")) {
+        for (const auto& [_, id] : l->entries) next_id = std::max(next_id, id + 1);
+    }
+    if (extra_course_template_.empty()) {
+        if (const Table* ct = table("COURSE")) {
+            for (const auto& [_, id] : labels("COURSE")->entries) {
+                if (const ByteSpan r = ct->row(id); r.size() >= 0x18) {
+                    extra_course_template_.assign(r.begin(), r.end());
+                    break;
+                }
+            }
+        }
+    }
+    if (!extra_course_attr_idx_) {
+        if (const Strings* uni = strings("UnistrDB")) {
+            for (size_t i = 0; i < uni->strings.size(); ++i) {
+                if (uni->strings[i] == "0000") {
+                    extra_course_attr_idx_ = u32(i);
+                    break;
+                }
+            }
+        }
+    }
+    std::vector<std::string> added;
+    for (gt4r::BridgedCourseDef& d : defs) {
+        if (extra_course_ids_.count(d.label)) continue;
+        extra_course_ids_[d.label] = next_id++;
+        added.push_back(d.label);
+        extra_courses_.push_back(std::move(d));
+    }
+    for (auto& [name, s] : strings_)
+        if (s) extend_extra_courses_strings(name, *s);
+    for (auto& [name, t] : tables_)
+        if (t) extend_extra_courses_table(name, *t);
+    for (auto& [name, l] : labels_)
+        if (l) extend_extra_courses_labels(name, *l);
+    return added;
+}
+
+std::vector<std::string> SpecDb::remove_extra_courses() {
+    if (extra_courses_.empty()) return {};
+    std::vector<std::string> removed;
+    std::set<u32> ids;
+    std::set<std::string> label_set;
+    for (const gt4r::BridgedCourseDef& c : extra_courses_) {
+        removed.push_back(c.label);
+        label_set.insert(c.label);
+        if (const auto it = extra_course_ids_.find(c.label); it != extra_course_ids_.end()) ids.insert(it->second);
+    }
+    for (auto& [name, t] : tables_) {
+        if (t && (name == "COURSE" || name.rfind("COURSE_NAME_", 0) == 0)) t->remove_rows(ids);
+    }
+    if (const auto it = labels_.find("COURSE"); it != labels_.end() && it->second) {
+        std::erase_if(it->second->entries, [&](const std::pair<std::string, u32>& e) { return label_set.count(e.first) > 0; });
+    }
+    extra_courses_.clear();
+    extra_course_ids_.clear();
+    return removed;
+}
+
 std::optional<Bytes> SpecDb::mod_car_file(u64 code) const { return mods_ ? mods_->car_file(code) : std::nullopt; }
 
 std::optional<Bytes> SpecDb::car_file(u64 code) {
@@ -420,6 +546,7 @@ const Table* SpecDb::table(const std::string& name) {
         if (const std::optional<Bytes> file = read_(folder_ + file_name + ".dbt")) t = Table::parse(*file);
         if (t && prologue_) t = prologue::to_gt4(name, *t, *this);
         if (t && mods_) mods_->extend(name, *t);
+        if (t) extend_extra_courses_table(name, *t);
         it = tables_.emplace(name, std::move(t)).first;
     }
     return it->second ? &*it->second : nullptr;
@@ -433,6 +560,7 @@ const Labels* SpecDb::labels(const std::string& name) {
         if (const std::optional<Bytes> file = read_(folder_ + (prologue_ ? prologue::file_name(name) : name) + ".idi")) l = Labels::parse(*file);
         if (l && prologue_) l = prologue::to_gt4(std::move(*l));
         if (l && mods_) mods_->extend(name, *l);
+        if (l) extend_extra_courses_labels(name, *l);
         it = labels_.emplace(name, std::move(l)).first;
     }
     return it->second ? &*it->second : nullptr;
@@ -445,6 +573,7 @@ const Strings* SpecDb::strings(const std::string& name) {
         std::optional<Strings> s;
         if (const std::optional<Bytes> file = read_(folder_ + name + ".sdb")) s = Strings::parse(*file);
         if (s && mods_) mods_->extend(name, *s);
+        if (s) extend_extra_courses_strings(name, *s);
         it = strings_.emplace(name, std::move(s)).first;
     }
     return it->second ? &*it->second : nullptr;

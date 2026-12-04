@@ -578,10 +578,12 @@ void App::set_bridge_allow_duplicates(bool on) {
 void App::sync_gt3_bridge() {
     if (!db_ || db_->prologue()) return;
     db_->remove_cars_with_prefix("gt3://");
+    db_->remove_extra_courses();
     if (gt3_bridge_ && gt3_bridge_->any_enabled()) {
         std::vector<db::ModCarDef> defs = gt3_bridge_->build_mod_cars(*db_, db_->makers());
         const std::vector<std::string> added = db_->add_extra_cars(std::move(defs));
-        LOG_INFO("Disc bridge: added %zu cars", added.size());
+        const std::vector<std::string> added_courses = db_->add_extra_courses(gt3_bridge_->build_courses(*db_));
+        LOG_INFO("Disc bridge: added %zu cars, %zu courses", added.size(), added_courses.size());
     }
     ++mods_generation_;
 }

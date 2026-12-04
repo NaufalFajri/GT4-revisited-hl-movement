@@ -1,5 +1,6 @@
 #include "gt4r/app/menu_movies.h"
 
+#include "gt4r/disc/gt3_bridge.h"
 #include "gt4r/formats/movie_tracks.h"
 
 #include "base/log.h"
@@ -46,7 +47,16 @@ SDL_Texture* MenuMovies::still(const std::string& name) {
     if (found != still_textures_.end()) return found->second;
     SDL_Texture*& t = still_textures_[name];
     const auto at = still_at_.find(name);
-    if (at == still_at_.end() || size_t(at->second.first) + at->second.second > stills_.size()) return t;
+    if (at == still_at_.end() || size_t(at->second.first) + at->second.second > stills_.size()) {
+        if (gt3_bridge_) {
+            if (const std::optional<gt3r::video::RgbaImage> img = gt3_bridge_->read_course_still(name);
+                img && img->width > 0 && img->height > 0 && !img->rgba.empty()) {
+                t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, img->width, img->height);
+                if (t) SDL_UpdateTexture(t, nullptr, img->rgba.data(), img->width * 4);
+            }
+        }
+        return t;
+    }
     try {
         const gt3r::video::Frame frame = gt3r::video::decode_ipum(ByteSpan(stills_.data() + at->second.first, at->second.second));
         t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STATIC, frame.width, frame.height);
@@ -84,15 +94,24 @@ void MenuMovies::draw(const menu::LiveWidget& face, const SDL_FRect& dst, float 
         m->face = const_cast<menu::LiveWidget&>(face).weak_from_this();
         m->name = s.movie_name;
         const std::string path = menu::movie_path(root_, s.movie_name);
-        if (!vfs_.exists(path)) {
+        const std::optional<std::pair<gt3r::Vfs*, std::string>> bridge_mv =
+            !vfs_.exists(path) && gt3_bridge_ ? gt3_bridge_->find_course_movie_vfs(s.movie_name) : std::nullopt;
+        if (!vfs_.exists(path) && !bridge_mv) {
             LOG_WARN("Menu movie %s: not on the disc", path.c_str());
             m->failed = true;
         } else {
             try {
                 m->player.set_audio_device(device_);
                 const float volume = s.audio ? volume_ : 0.0f;
-                if (s.repeat) m->player.start_loop([this, path] { return gt4r::open_movie(vfs_, path); }, volume);
-                else m->player.start(gt4r::open_movie(vfs_, path), volume);
+                if (bridge_mv) {
+                    gt3r::Vfs* bvfs = bridge_mv->first;
+                    const std::string bpath = bridge_mv->second;
+                    if (s.repeat) m->player.start_loop([bvfs, bpath] { return gt3r::video::open_movie(*bvfs, bpath); }, volume);
+                    else m->player.start(gt3r::video::open_movie(*bvfs, bpath), volume);
+                } else {
+                    if (s.repeat) m->player.start_loop([this, path] { return gt4r::open_movie(vfs_, path); }, volume);
+                    else m->player.start(gt4r::open_movie(vfs_, path), volume);
+                }
             } catch (const std::exception& e) {
                 LOG_WARN("Menu movie %s: %s", path.c_str(), e.what());
                 m->failed = true;

@@ -57,6 +57,12 @@ std::optional<gt3r::Tex1::Image> mod_car_picture(App& app, const std::string& pa
                     if (folder == "car_logo" || folder == "car_logo2") return gt3->read_car_picture(label, true);
                     return std::nullopt;
                 }
+                if (gt3->find_course(label)) {
+                    if (folder == "crs_mini" || folder == "crs_thumb") return gt3->read_course_picture(label, 0);
+                    if (folder == "crs_logo" || folder == "crs_logo2") return gt3->read_course_picture(label, 1);
+                    if (folder == "crs_map") return gt3->read_course_picture(label, 2);
+                    return std::nullopt;
+                }
             }
         }
     }

@@ -302,6 +302,7 @@ void apply_monitor(GameNatives& n);
 std::shared_ptr<GameNatives> natives_of(Runtime& rt);
 // The mods' cars for sale onto the dealers' lists of a script file just run (mod_car_lists.cpp).
 void add_mod_cars_to_lists(GameNatives& n, const std::shared_ptr<script::Module>& into);
+void add_mod_courses_to_lists(GameNatives& n);
 // The mods' cars installed since the menus' database was read (an online download, the Mods page) added to it and to the
 // makers' lists already read; the labels added (mod_car_lists.cpp).
 std::vector<std::string> refresh_mod_cars(Runtime& rt);

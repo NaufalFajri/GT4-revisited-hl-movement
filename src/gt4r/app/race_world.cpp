@@ -167,7 +167,8 @@ struct RaceWorld::Impl {
 RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setup), computer_player_(setup.computer_player), impl_(std::make_unique<Impl>()) {
     Impl& m = *impl_;
     render::GpuContext& gpu = *app.gpu();
-    const std::optional<Bytes> course = app.vfs()->read("crs/" + setup.course);
+    std::optional<Bytes> course = app.vfs()->read("crs/" + setup.course);
+    if (!course && app.gt3_bridge()) course = app.gt3_bridge()->read_course_file(setup.course);
     if (!course || !course::CourseFile::looks_like_course(*course)) throw FormatError("There is no course file crs/" + setup.course + ".");
     if (setup.entries.empty()) throw FormatError("A race needs a car.");
     float reflection_c0 = -1, reflection_c1 = 0;

@@ -23,10 +23,14 @@ class Vfs;
 
 namespace gt4r {
 
+class Gt3Bridge;
+
 class MenuMovies {
 public:
     MenuMovies(SDL_Renderer* renderer, gt3r::Vfs& vfs, SDL_AudioDeviceID device, float volume = 1.0f) : r_(renderer), vfs_(vfs), device_(device), volume_(volume) {}
     ~MenuMovies();
+
+    void set_gt3_bridge(const Gt3Bridge* bridge) { gt3_bridge_ = bridge; }
 
     // The configuration's MpegRoot ("main"); "" : "preview".
     void set_root(const std::string& root) { root_ = root; }
@@ -65,6 +69,7 @@ private:
 
     SDL_Renderer* r_;
     gt3r::Vfs& vfs_;
+    const Gt3Bridge* gt3_bridge_ = nullptr;
     SDL_AudioDeviceID device_;
     float volume_; // the app's music volume
     std::string root_;

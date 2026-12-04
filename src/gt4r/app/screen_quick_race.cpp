@@ -367,7 +367,9 @@ private:
             Category cat{"Single Race", "Arcade", {}};
             std::set<std::string> seen;
             for (const menu::SaveEditor::Course& c : editor.courses()) {
-                if (!seen.insert(c.label).second || !app.vfs()->exists("crs/" + c.label)) continue;
+                const bool on_disc = app.vfs()->exists("crs/" + c.label) ||
+                                     (app.gt3_bridge() && app.gt3_bridge()->find_course(c.label));
+                if (!seen.insert(c.label).second || !on_disc) continue;
                 QuickEvent q;
                 q.kind = Kind::Arcade, q.id = "arcade:" + c.label, q.course = c.label, q.name = q.course_name = course_name(c.label);
                 cat.events.push_back(events_.size());

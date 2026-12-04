@@ -156,6 +156,12 @@ std::optional<std::pair<float, float>> mod_picture_size(Runtime& rt, const std::
                     }
                     return std::nullopt;
                 }
+                if (gt3->find_course(label)) {
+                    if (folder == "crs_mini" || folder == "crs_thumb") return gt3->course_picture_size(label, 0);
+                    if (folder == "crs_logo" || folder == "crs_logo2") return gt3->course_picture_size(label, 1);
+                    if (folder == "crs_map") return gt3->course_picture_size(label, 2);
+                    return std::nullopt;
+                }
             }
         }
     }
@@ -192,6 +198,124 @@ void add_mod_cars_to_lists(GameNatives& n, const std::shared_ptr<Module>& into) 
 }
 
 void add_mod_makers_to_menus(GameNatives& n) { add_mod_makers_to_nations(n); }
+
+void add_mod_courses_to_lists(GameNatives& n) {
+    Database& d = n.db();
+    if (!d.db || d.db->extra_courses().empty()) return;
+    script::Vm& vm = n.rt.vm();
+
+    if (const std::shared_ptr<Module> acd = vm.lookup("ArcadeProject::CourseData").as<Module>()) {
+        const std::shared_ptr<script::Variable> all_lv = acd->find("all_crslist");
+        std::vector<Value>* all_rows = all_lv ? all_lv->value.items() : nullptr;
+
+        std::shared_ptr<script::Instance> template_inst;
+        if (all_rows && !all_rows->empty()) template_inst = (*all_rows)[0].as<script::Instance>();
+        if (!template_inst) {
+            if (const auto lv = acd->find("road_crslist"); lv && lv->value.items() && !lv->value.items()->empty())
+                template_inst = (*lv->value.items())[0].as<script::Instance>();
+        }
+        if (template_inst && template_inst->cls) {
+            auto arcade_list_for = [&](const std::string& cat) -> std::vector<Value>* {
+                const char* key = nullptr;
+                if (cat == "RealCircuitList") key = "real_crslist";
+                else if (cat == "RoadTrackList") key = "road_crslist";
+                else if (cat == "CityCourseList") key = "city_crslist";
+                else if (cat == "DirtAndSnowList") key = "dirt_crslist";
+                if (!key) return nullptr;
+                const std::shared_ptr<script::Variable> lv = acd->find(key);
+                return lv ? lv->value.items() : nullptr;
+            };
+            auto has_code = [](const std::vector<Value>& rows, const std::string& code) {
+                for (const Value& r : rows) {
+                    if (auto inst = r.as<script::Instance>()) {
+                        const auto it = inst->attributes.find("code");
+                        if (it != inst->attributes.end() && it->second && it->second->value.as_string() == code) return true;
+                    }
+                }
+                return false;
+            };
+            for (const BridgedCourseDef& c : d.db->extra_courses()) {
+                if (d.rt) d.rt->add_text("CourseName", c.label, c.name);
+                if (c.is_reverse) continue;
+                std::vector<Value>* cat_rows = arcade_list_for(c.category);
+                if (!cat_rows) continue;
+                Value obj = template_inst->cls->make_object();
+                if (auto inst = obj.as<script::Instance>()) {
+                    for (const auto& [ak, av] : template_inst->attributes) {
+                        if (av) inst->attributes[ak] = std::make_shared<script::Variable>(av->value);
+                    }
+                    auto set_attr = [&](const char* k, Value val) {
+                        auto it = inst->attributes.find(k);
+                        if (it != inst->attributes.end() && it->second) it->second->value = std::move(val);
+                        else inst->attributes[k] = std::make_shared<script::Variable>(std::move(val));
+                    };
+                    set_attr("code", Value::string(c.label));
+                    set_attr("has_reverse", Value::integer(!c.reverse_label.empty() ? 1 : 0));
+                    set_attr("can_arcade", Value::integer(1));
+                    set_attr("can_splitbattle", Value::integer(0));
+                    set_attr("height", Value::number(0.0f));
+                    set_attr("length", Value::number(c.length_m));
+                }
+                if (!has_code(*cat_rows, c.label)) cat_rows->push_back(obj);
+                if (all_rows && !has_code(*all_rows, c.label)) all_rows->push_back(obj);
+            }
+        }
+    }
+
+    if (const std::shared_ptr<Module> event_data = vm.lookup("GTmodeProject::EventData").as<Module>()) {
+        for (const BridgedCourseDef& c : d.db->extra_courses()) {
+            if (c.is_reverse) continue;
+            const std::shared_ptr<script::Variable> lv = event_data->find(c.category);
+            std::vector<Value>* rows = lv ? lv->value.items() : nullptr;
+            if (!rows) continue;
+            bool exists = false;
+            for (const Value& row : *rows) {
+                if (const std::vector<Value>* pair = row.items(); pair && !pair->empty() && (*pair)[0].as_string() == c.label) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (exists) continue;
+            std::vector<Value> pair;
+            pair.push_back(Value::string(c.label));
+            if (!c.reverse_label.empty()) pair.push_back(Value::string(c.reverse_label));
+            rows->push_back(Value::array(std::move(pair)));
+        }
+    }
+
+    if (const std::shared_ptr<Module> course_data = vm.lookup("BootProject::CourseData").as<Module>()) {
+        std::shared_ptr<script::Instance> template_inst;
+        for (const auto& [_, v] : course_data->members) {
+            if (v && v->value.kind == Kind::Object) {
+                if (auto inst = v->value.as<script::Instance>()) {
+                    template_inst = inst;
+                    break;
+                }
+            }
+        }
+        if (template_inst && template_inst->cls) {
+            for (const BridgedCourseDef& c : d.db->extra_courses()) {
+                if (d.rt) d.rt->add_text("CourseName", c.label, c.name);
+                if (course_data->find(c.label)) continue;
+                Value obj = template_inst->cls->make_object();
+                if (auto inst = obj.as<script::Instance>()) {
+                    for (const auto& [k, av] : template_inst->attributes) {
+                        if (av) inst->attributes[k] = std::make_shared<script::Variable>(av->value);
+                    }
+                    auto set_attr = [&](const char* k, Value val) {
+                        auto it = inst->attributes.find(k);
+                        if (it != inst->attributes.end() && it->second) it->second->value = std::move(val);
+                        else inst->attributes[k] = std::make_shared<script::Variable>(std::move(val));
+                    };
+                    set_attr("code", Value::string(c.label));
+                    set_attr("has_reverse", Value::integer(!c.reverse_label.empty() ? 1 : 0));
+                    if (c.length_m > 0) set_attr("length", Value::number(c.length_m));
+                }
+                course_data->define(c.label, std::move(obj));
+            }
+        }
+    }
+}
 
 static void garage_without(GameState& s, const std::map<std::string, u64>& gone) {
     for (size_t i = 0; i < s.garage.size(); ++i) {
@@ -285,6 +409,7 @@ std::vector<std::string> refresh_mod_cars(Runtime& rt) {
     std::vector<std::weak_ptr<Module>> lists = d.car_lists;
     for (const std::weak_ptr<Module>& m : lists)
         if (const std::shared_ptr<Module> into = m.lock()) add_mod_cars_to_lists(*n, into);
+    add_mod_courses_to_lists(*n);
     rt.note("mod cars added: " + std::to_string(added.size()));
     return added;
 }

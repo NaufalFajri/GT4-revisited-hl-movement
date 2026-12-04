@@ -15,6 +15,10 @@
 #include <string_view>
 #include <vector>
 
+namespace gt4r {
+struct BridgedCourseDef;
+}
+
 namespace gt4r::db {
 
 // A table: rows by id, every row `row_size` bytes. Rows are stored packed (a Huffman code per
@@ -148,6 +152,11 @@ public:
     // Extra cars added programmatically (e.g. GT3 bridge cars) and removed by file prefix ("gt3://").
     std::vector<std::string> add_extra_cars(std::vector<ModCarDef> defs);
     std::vector<std::string> remove_cars_with_prefix(std::string_view file_prefix);
+
+    // Extra courses added programmatically (e.g. GT3/GTC bridge courses).
+    std::vector<std::string> add_extra_courses(std::vector<gt4r::BridgedCourseDef> defs);
+    std::vector<std::string> remove_extra_courses();
+    const std::vector<gt4r::BridgedCourseDef>& extra_courses() const;
     // The parts that fit a car (specdb/<set>/CARS/<the car's code, 16 hex digits>), a mod car's included; none when it has none.
     std::optional<Bytes> car_file(u64 code);
     // A race's pool of opponents (specdb/<set>/RACES/<35, the RACE row>), with the mod cars that join it; none without one.
@@ -172,6 +181,13 @@ private:
     std::map<int, std::string> makers_, tuners_, countries_;
     std::unique_ptr<ModCars> mods_;
     std::unique_ptr<ModMakers> makers_of_mods_;
+    std::vector<gt4r::BridgedCourseDef> extra_courses_;
+    std::map<std::string, u32> extra_course_ids_;
+    std::vector<u8> extra_course_template_;
+    u32 extra_course_attr_idx_ = 0;
+    void extend_extra_courses_table(const std::string& name, Table& t);
+    void extend_extra_courses_labels(const std::string& name, Labels& l);
+    void extend_extra_courses_strings(const std::string& name, Strings& s);
     void read_mod_makers(bool more);
     int mods_state_ = 0; // 0 not worked out, 1 being worked out (the tables read as the disc has them), 2 done
 };

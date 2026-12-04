@@ -9,6 +9,7 @@
 #include "gt4r/formats/db/mod_cars.h"
 #include "race/paint.h"
 #include "vfs/vfs.h"
+#include "video/ipu.h"
 
 #include <array>
 #include <map>
@@ -29,6 +30,25 @@ struct Gt3CarSource {
     std::string gt3_model;
     u16 sound_id = 0;
     u8 sound_variant = 0;
+};
+
+struct Gt3CourseSource {
+    std::string gt3_label;
+    std::string base_label;
+    std::string gt3_path;
+    u8 surface = 0;
+    bool reverse = false;
+};
+
+struct BridgedCourseDef {
+    std::string label;
+    std::string base_label;
+    std::string reverse_label;
+    std::string name;
+    std::string category; // "DirtAndSnowList", "CityCourseList", "RealCircuitList", or "RoadTrackList"
+    u8 surface = 0;
+    bool is_reverse = false;
+    float length_m = 0;
 };
 
 class Gt3Bridge {
@@ -70,6 +90,18 @@ public:
     std::optional<gt3r::Tex1::Image> read_car_picture(const std::string& gt4_label, bool logo) const;
     std::optional<std::pair<float, float>> car_picture_size(const std::string& gt4_label, bool logo) const;
 
+    // Converts enabled bridged discs' courses into BridgedCourseDef entries,
+    // and records their file/FMV/icon mapping by GT4 course label.
+    std::vector<BridgedCourseDef> build_courses(db::SpecDb& gt4_db);
+    const Gt3CourseSource* find_course(const std::string& gt4_label) const;
+    std::optional<Bytes> read_course_file(const std::string& gt4_label) const;
+    std::optional<std::pair<gt3r::Vfs*, std::string>> find_course_movie_vfs(const std::string& gt4_label) const;
+    std::optional<Bytes> read_course_movie(const std::string& gt4_label) const;
+    std::optional<gt3r::video::RgbaImage> read_course_still(const std::string& gt4_label) const;
+    // kind: 0 = mini/icon, 1 = logo, 2 = map
+    std::optional<gt3r::Tex1::Image> read_course_picture(const std::string& gt4_label, int kind) const;
+    std::optional<std::pair<float, float>> course_picture_size(const std::string& gt4_label, int kind) const;
+
 private:
     struct PmbSprite {
         std::string pmb_path;
@@ -89,12 +121,17 @@ private:
         gt3r::race::CarColors colors;
         std::map<u32, std::string> color_names;
         std::map<std::string, Gt3CarSource> sources;
+        std::map<std::string, Gt3CourseSource> course_sources;
         mutable bool pictures_scanned = false;
         mutable std::map<std::string, PmbSprite> thumbs, logos;
+        mutable std::map<std::string, PmbSprite> course_thumbs, course_logos, course_maps;
         mutable std::map<std::pair<std::string, u32>, gt3r::Tex1::Image> atlas_cache;
+        mutable bool stills_loaded = false;
+        mutable gt3r::video::CoursePreviews course_previews;
     };
 
     const Slot* find_slot_for_car_locked(const std::string& gt4_label, const Gt3CarSource** out_src = nullptr) const;
+    const Slot* find_slot_for_course_locked(const std::string& gt4_label, const Gt3CourseSource** out_src = nullptr) const;
     void init_pictures_locked(const Slot& s) const;
     std::optional<gt3r::Tex1::Image> crop_sprite_locked(const Slot& s, const PmbSprite& sp) const;
 

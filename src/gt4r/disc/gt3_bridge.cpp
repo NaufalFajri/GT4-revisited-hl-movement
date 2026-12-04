@@ -133,7 +133,88 @@ std::optional<db::ModCarDef::TireSize> read_gt3_tire_size(const gt3r::data::CarD
     return out;
 }
 
+std::string classify_gt3_course(std::string_view base_label, u8 surface) {
+    if (surface == 2) return "DirtAndSnowList";
+    if (base_label == "akasaka" || base_label == "seattle" || base_label == "rome" || base_label == "ssr5" ||
+        base_label == "ssr5_wet" || base_label == "route5" || base_label == "route5_wet" || base_label == "ssr11" ||
+        base_label == "route11" || base_label == "clubman" || base_label == "tokyo")
+        return "CityCourseList";
+    if (base_label == "laguna" || base_label == "monaco" || base_label == "cote_d_azur")
+        return "RealCircuitList";
+    return "RoadTrackList";
+}
+
 } // namespace
+
+std::vector<BridgedCourseDef> Gt3Bridge::build_courses(db::SpecDb& gt4_db) {
+    std::lock_guard lock(mutex_);
+    std::vector<BridgedCourseDef> defs;
+    for (Slot& s : slots_) s.course_sources.clear();
+
+    bool any = false;
+    for (const Slot& s : slots_)
+        if (s.vfs && s.enabled) any = true;
+    if (!any) return defs;
+
+    std::set<std::string> used_labels;
+    for (const db::CourseEntry& c : gt4_db.courses()) {
+        if (c.label.rfind("gt3_", 0) == 0 || c.label.rfind("gtc_", 0) == 0) continue;
+        used_labels.insert(c.label);
+    }
+    std::set<std::string> seen_source_labels;
+
+    for (Slot& s : slots_) {
+        if (!s.vfs || !s.enabled) continue;
+        size_t skipped_license = 0, skipped_missing = 0, skipped_dup = 0;
+        std::map<std::string, size_t> forward_idx;
+        std::vector<std::pair<std::string, std::string>> reverses;
+
+        for (const gt3r::data::Course& c : s.db.courses()) {
+            if (c.label.empty() || c.label.rfind("L_", 0) == 0) {
+                ++skipped_license;
+                continue;
+            }
+            if (!allow_duplicates_ && (used_labels.count(c.label) || !seen_source_labels.insert(c.label).second)) {
+                ++skipped_dup;
+                continue;
+            }
+            const std::string path = gt3r::course_file_path(*s.vfs, c.label);
+            if (path.empty()) {
+                ++skipped_missing;
+                continue;
+            }
+            const bool is_rev = c.label.rfind("r_", 0) == 0;
+            const std::string base = is_rev ? c.label.substr(2) : c.label;
+            const std::string gt4_label = is_rev
+                ? sanitize_label("r_" + s.label_prefix, base, used_labels)
+                : sanitize_label(s.label_prefix, base, used_labels);
+            used_labels.insert(gt4_label);
+
+            BridgedCourseDef def;
+            def.label = gt4_label;
+            def.base_label = base;
+            def.name = fold_utf8_latin(c.name);
+            if (def.name.empty()) def.name = c.label;
+            def.category = classify_gt3_course(base, c.surface);
+            def.surface = c.surface;
+            def.is_reverse = is_rev;
+
+            s.course_sources[gt4_label] = Gt3CourseSource{c.label, base, path, c.surface, is_rev};
+            if (!is_rev) forward_idx[base] = defs.size();
+            else reverses.emplace_back(base, gt4_label);
+            defs.push_back(std::move(def));
+        }
+
+        for (const auto& [base, rev_label] : reverses) {
+            if (const auto it = forward_idx.find(base); it != forward_idx.end())
+                defs[it->second].reverse_label = rev_label;
+        }
+        LOG_INFO("Disc bridge [%s]: %zu courses (skipped %zu license + %zu missing + %zu duplicate)",
+                 s.id.c_str(), s.course_sources.size(), skipped_license, skipped_missing, skipped_dup);
+    }
+
+    return defs;
+}
 
 std::string Gt3Bridge::open_slot(size_t slot, const std::string& path) {
     if (slot >= kSlotCount) return "Invalid bridge slot.";
@@ -192,10 +273,16 @@ std::string Gt3Bridge::open_slot(size_t slot, const std::string& path) {
     s.color_names = std::move(color_names);
     s.path = path;
     s.sources.clear();
+    s.course_sources.clear();
     s.pictures_scanned = false;
     s.thumbs.clear();
     s.logos.clear();
+    s.course_thumbs.clear();
+    s.course_logos.clear();
+    s.course_maps.clear();
     s.atlas_cache.clear();
+    s.stills_loaded = false;
+    s.course_previews = {};
     return {};
 }
 
@@ -210,10 +297,16 @@ void Gt3Bridge::close_slot(size_t slot) {
     s.color_names.clear();
     s.path.clear();
     s.sources.clear();
+    s.course_sources.clear();
     s.pictures_scanned = false;
     s.thumbs.clear();
     s.logos.clear();
+    s.course_thumbs.clear();
+    s.course_logos.clear();
+    s.course_maps.clear();
     s.atlas_cache.clear();
+    s.stills_loaded = false;
+    s.course_previews = {};
 }
 
 bool Gt3Bridge::has_slot(size_t slot) const {
@@ -482,6 +575,11 @@ void Gt3Bridge::init_pictures_locked(const Slot& s) const {
 
     std::set<std::string> gt3_labels;
     for (const auto& [_, src] : s.sources) gt3_labels.insert(src.gt3_label);
+    std::set<std::string> gt3_course_labels;
+    for (const auto& [_, csrc] : s.course_sources) {
+        gt3_course_labels.insert(csrc.gt3_label);
+        gt3_course_labels.insert(csrc.base_label);
+    }
 
     std::string lang = "US";
     if (s.disc->info().region == gt3r::Region::Japan) lang = "JP";
@@ -526,9 +624,19 @@ void Gt3Bridge::init_pictures_locked(const Slot& s) const {
             if (!e.image) return;
             const PmbSprite sp{pmb_path, e.image->image, e.image->uv, e.w, e.h};
             if (const std::optional<std::string> mini_base = strip_suffix(e.name, "_mini")) {
-                const std::string label = match_car_label(*mini_base);
-                if (!label.empty()) s.thumbs.try_emplace(label, sp);
+                const std::string car_label = match_car_label(*mini_base);
+                if (!car_label.empty()) s.thumbs.try_emplace(car_label, sp);
+                else if (gt3_course_labels.count(*mini_base)) s.course_thumbs.try_emplace(*mini_base, sp);
                 return;
+            }
+            if (const std::optional<std::string> logo_base = strip_suffix(e.name, "_logo")) {
+                if (gt3_course_labels.count(*logo_base)) {
+                    s.course_logos.try_emplace(*logo_base, sp);
+                    return;
+                }
+            }
+            if (gt3_course_labels.count(e.name)) {
+                s.course_maps.try_emplace(e.name, sp);
             }
             const std::string label = match_car_label(e.name);
             if (label.empty()) return;
@@ -622,6 +730,100 @@ std::optional<gt3r::Tex1::Image> Gt3Bridge::read_car_picture(const std::string& 
     init_pictures_locked(*s);
     const auto& map = logo ? s->logos : s->thumbs;
     const auto it = map.find(src->gt3_label);
+    if (it == map.end()) return std::nullopt;
+    return crop_sprite_locked(*s, it->second);
+}
+
+const Gt3Bridge::Slot* Gt3Bridge::find_slot_for_course_locked(const std::string& gt4_label, const Gt3CourseSource** out_src) const {
+    for (const Slot& s : slots_) {
+        if (!s.vfs || !s.enabled) continue;
+        if (const auto it = s.course_sources.find(gt4_label); it != s.course_sources.end()) {
+            if (out_src) *out_src = &it->second;
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
+const Gt3CourseSource* Gt3Bridge::find_course(const std::string& gt4_label) const {
+    std::lock_guard lock(mutex_);
+    const Gt3CourseSource* src = nullptr;
+    find_slot_for_course_locked(gt4_label, &src);
+    return src;
+}
+
+std::optional<Bytes> Gt3Bridge::read_course_file(const std::string& gt4_label) const {
+    std::lock_guard lock(mutex_);
+    const Gt3CourseSource* src = nullptr;
+    const Slot* s = find_slot_for_course_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    return s->vfs->read(src->gt3_path);
+}
+
+std::optional<std::pair<gt3r::Vfs*, std::string>> Gt3Bridge::find_course_movie_vfs(const std::string& gt4_label) const {
+    std::lock_guard lock(mutex_);
+    const Gt3CourseSource* src = nullptr;
+    const Slot* s = find_slot_for_course_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    const std::string p1 = "stream/" + src->gt3_label + "_full.pss";
+    if (s->vfs->exists(p1)) return std::pair{s->vfs.get(), p1};
+    if (src->reverse) {
+        const std::string p2 = "stream/" + src->base_label + "_full.pss";
+        if (s->vfs->exists(p2)) return std::pair{s->vfs.get(), p2};
+    }
+    return std::nullopt;
+}
+
+std::optional<Bytes> Gt3Bridge::read_course_movie(const std::string& gt4_label) const {
+    std::lock_guard lock(mutex_);
+    const Gt3CourseSource* src = nullptr;
+    const Slot* s = find_slot_for_course_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    if (std::optional<Bytes> b = s->vfs->read("stream/" + src->gt3_label + "_full.pss")) return b;
+    if (src->reverse) {
+        if (std::optional<Bytes> b = s->vfs->read("stream/" + src->base_label + "_full.pss")) return b;
+    }
+    return std::nullopt;
+}
+
+std::optional<gt3r::video::RgbaImage> Gt3Bridge::read_course_still(const std::string& gt4_label) const {
+    std::lock_guard lock(mutex_);
+    const Gt3CourseSource* src = nullptr;
+    const Slot* s = find_slot_for_course_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    if (!s->stills_loaded) {
+        s->stills_loaded = true;
+        s->course_previews.load(*s->vfs);
+    }
+    if (const auto* img = s->course_previews.image(src->gt3_label, true)) return *img;
+    if (src->reverse) {
+        if (const auto* img = s->course_previews.image(src->base_label, true)) return *img;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::pair<float, float>> Gt3Bridge::course_picture_size(const std::string& gt4_label, int kind) const {
+    std::lock_guard lock(mutex_);
+    const Gt3CourseSource* src = nullptr;
+    const Slot* s = find_slot_for_course_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    init_pictures_locked(*s);
+    const auto& map = kind == 0 ? s->course_thumbs : kind == 1 ? s->course_logos : s->course_maps;
+    auto it = map.find(src->gt3_label);
+    if (it == map.end() && src->reverse) it = map.find(src->base_label);
+    if (it == map.end() || it->second.w <= 0 || it->second.h <= 0) return std::nullopt;
+    return std::pair{it->second.w, it->second.h};
+}
+
+std::optional<gt3r::Tex1::Image> Gt3Bridge::read_course_picture(const std::string& gt4_label, int kind) const {
+    std::lock_guard lock(mutex_);
+    const Gt3CourseSource* src = nullptr;
+    const Slot* s = find_slot_for_course_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    init_pictures_locked(*s);
+    const auto& map = kind == 0 ? s->course_thumbs : kind == 1 ? s->course_logos : s->course_maps;
+    auto it = map.find(src->gt3_label);
+    if (it == map.end() && src->reverse) it = map.find(src->base_label);
     if (it == map.end()) return std::nullopt;
     return crop_sprite_locked(*s, it->second);
 }

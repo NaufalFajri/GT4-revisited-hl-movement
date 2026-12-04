@@ -1,5 +1,8 @@
 #include "gt4r/race/replay_script.h"
 
+#include "gt4r/formats/course/runway.h"
+#include "race/replay_cameras.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -355,5 +358,123 @@ bool ScenicCamera::pose(ViewPose& out) const {
 }
 
 float ScenicCamera::dissolve() const { return dissolve_length_ > 0 ? float(dissolve_) / float(dissolve_length_) : 0.0f; }
+
+namespace {
+
+float gtrc_zoom_to_deg(float zoom) {
+    // GT3 zoom -> vertical FOV: 2 * atan(0.7 * 1.098 / zoom).
+    // Pre-scale tan(half) by 0.7 because screen_race scales gt3_road_ shots by 10 / 7.
+    const float z = std::max(zoom, 0.2f);
+    return 2.0f * std::atan(0.49f * gt3r::race::ReplayDirector::kYScale / z) * 180.0f / kPi;
+}
+
+ReplayCurve gtrc_curve(const gt3r::race::GtrcCurve& src) {
+    ReplayCurve dst;
+    dst.keys.reserve(src.keys.size());
+    for (const auto& [t, v] : src.keys) dst.keys.push_back({t, v});
+    return dst;
+}
+
+ReplayRecord convert_gtrc_record(const gt3r::race::GtrcRecord& g) {
+    ReplayRecord r;
+    r.kind = g.kind & 3u;
+    if (g.looks_at_car()) r.kind |= 0xCu;
+    r.start = g.start;
+    r.end = g.end;
+    r.dissolve = g.dissolve;
+    r.haze = g.hazy();
+    for (size_t c = 0; c < 3; ++c) {
+        r.eye[c] = gtrc_curve(g.pos[c]);
+        r.look[c] = gtrc_curve(g.target[c]);
+    }
+    if (g.zoom_by_distance()) {
+        r.kind |= 0x100u; // lens_is_width
+        const float k = std::max(g.zoom.eval(0), 1e-3f);
+        r.lens.keys = {{0.0f, 2.0f * 0.49f * gt3r::race::ReplayDirector::kYScale / k}};
+    } else {
+        for (const auto& [t, z] : g.zoom.keys) {
+            const float clamped = std::max(std::min(z, g.zoom_max), g.zoom_min);
+            r.lens.keys.push_back({t, gtrc_zoom_to_deg(clamped)});
+        }
+        if (r.lens.keys.empty()) r.lens.keys = {{0.0f, gtrc_zoom_to_deg(1.7320508f)}};
+    }
+    const float f_lo = gtrc_zoom_to_deg(g.zoom_max);
+    const float f_hi = gtrc_zoom_to_deg(g.zoom_min);
+    r.fov_min = std::min(f_lo, f_hi);
+    r.fov_max = std::max(f_lo, f_hi);
+    r.follow[0].keys = {{0.0f, 1.0f}};
+    r.follow[1].keys = {{0.0f, 1.0f}};
+    return r;
+}
+
+} // namespace
+
+ReplayScript gtrc_to_replay_script(const gt3r::race::GtrcScript& gtrc) {
+    ReplayScript s;
+    s.lap_length = gtrc.lap_length;
+    s.end = gtrc.script_end;
+    s.variants = u32(std::max(1, gtrc.variants()));
+    for (const gt3r::race::GtrcRecord& g : gtrc.records) {
+        if (g.mode() == 3) continue; // on-board mount cuts are handled by car mounts
+        s.records.push_back(convert_gtrc_record(g));
+    }
+    return s;
+}
+
+ReplayScript gtrc_to_scenic_script(const gt3r::race::GtrcScript& gtrc, const course::Runway& road) {
+    ReplayScript s;
+    auto push_world_shot = [&](const gt3r::race::GtrcRecord& g, float duration_sec) {
+        if (g.pos[0].empty() || g.pos[1].empty() || g.pos[2].empty()) return;
+        ReplayRecord r = convert_gtrc_record(g);
+        r.kind &= ~0xFu; // world-space eye & world-space look target
+        r.start = 0.0f;
+        r.end = duration_sec;
+        r.dissolve = g.dissolve > 0 ? g.dissolve : 0.6f;
+        if (r.look[0].empty() || r.look[1].empty() || r.look[2].empty()) {
+            // Aim at the road checkpoint near the shot's track distance, or grid[0].
+            course::Vec3 aim = !road.grid.empty() ? road.grid[0].pos : course::Vec3{};
+            if (!road.checkpoints.empty() && gtrc.lap_length > 0) {
+                const float mid_d = std::fmod(0.5f * (g.start + g.end), gtrc.lap_length);
+                const course::Runway::Checkpoint* best = &road.checkpoints.front();
+                float best_err = 1e30f;
+                for (const auto& cp : road.checkpoints) {
+                    const float err = std::abs(cp.v - mid_d);
+                    if (err < best_err) best_err = err, best = &cp;
+                }
+                aim = best->middle;
+                aim.y += 0.8f;
+            }
+            r.look[0].keys = {{0.0f, aim.x}};
+            r.look[1].keys = {{0.0f, aim.y}};
+            r.look[2].keys = {{0.0f, aim.z}};
+        }
+        s.records.push_back(std::move(r));
+    };
+
+    for (const gt3r::race::GtrcRecord& g : gtrc.stills) {
+        if (g.mode() == 0 && !g.target[0].empty()) push_world_shot(g, g.duration > 0 ? g.duration : 5.0f);
+    }
+    if (s.records.empty()) {
+        for (const gt3r::race::GtrcRecord& g : gtrc.records) {
+            if (g.mode() == 0 && !g.looks_at_car() && !g.target[0].empty()) {
+                push_world_shot(g, g.duration > 0 ? g.duration : 5.0f);
+                if (s.records.size() >= 8) break;
+            }
+        }
+    }
+    if (s.records.empty() && !gtrc.records.empty()) {
+        // Sample up to 6 trackside shots evenly across the first lap.
+        std::vector<const gt3r::race::GtrcRecord*> trackside;
+        for (const gt3r::race::GtrcRecord& g : gtrc.records) {
+            if (g.mode() == 0) trackside.push_back(&g);
+        }
+        const size_t n = trackside.size();
+        const size_t pick = std::min<size_t>(6, n);
+        for (size_t i = 0; i < pick; ++i) {
+            push_world_shot(*trackside[(i * n) / pick], 5.0f);
+        }
+    }
+    return s;
+}
 
 } // namespace gt4r::race

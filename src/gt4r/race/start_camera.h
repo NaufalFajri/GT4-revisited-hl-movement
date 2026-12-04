@@ -64,11 +64,15 @@ public:
     // Prologue's (its courses have no motions): the path of slot 45 or 46 on the hold's count.
     void begin_prologue(const ReplayScript* script, bool replay, int hold_steps) {
         motion_ = nullptr;
+        gt3_shot_ = nullptr;
+        fallback_ = false;
         prologue_.begin(script, replay, hold_steps);
     }
+    // GT3/GTC's start shot (cameras/start.cam, record 0).
+    void begin_gt3(const ReplayRecord* shot, bool replay, int hold_steps);
     // Once a step. False once the camera has run its time (the race's own view follows).
     bool step();
-    bool active() const { return prologue_.active() || ((motion_ || fallback_) && left_ > 0); }
+    bool active() const { return prologue_.active() || ((motion_ || gt3_shot_ || fallback_) && left_ > 0); }
     // The view now; false when the camera has no shot. `car_body`: the followed car's body frame now (Prologue's path runs in it).
     bool pose(ViewPose& out, const gt3r::render::Mat4* car_body = nullptr) const;
     // The seconds of the dissolve this step begins (Prologue's; 0 none).
@@ -82,6 +86,7 @@ private:
 
     PrologueStartCamera prologue_;
     const CameraMotion* motion_ = nullptr;
+    const ReplayRecord* gt3_shot_ = nullptr;
     bool fallback_ = false;
     bool replay_ = false;
     int left_ = 0; // steps

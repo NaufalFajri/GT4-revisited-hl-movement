@@ -108,6 +108,7 @@ int StartCamera::choose(float r) const {
 void StartCamera::begin(const CameraMotion* motion, bool replay, int hold_steps, const course::Runway::Place& grid, const CarState& car) {
     prologue_.begin(nullptr, false, 0);
     motion_ = motion && !motion->clips.empty() ? motion : nullptr;
+    gt3_shot_ = nullptr;
     replay_ = replay;
     left_ = std::max(0, replay ? hold_steps + 60 : hold_steps - 60);
     total_ = left_;
@@ -118,9 +119,20 @@ void StartCamera::begin(const CameraMotion* motion, bool replay, int hold_steps,
     if (motion_ && left_ > 0) clip_ = choose(float(left_) / 60);
 }
 
+void StartCamera::begin_gt3(const ReplayRecord* shot, bool replay, int hold_steps) {
+    prologue_.begin(nullptr, false, 0);
+    motion_ = nullptr;
+    gt3_shot_ = shot;
+    replay_ = replay;
+    left_ = std::max(0, replay ? hold_steps + 60 : hold_steps - 60);
+    total_ = left_;
+    fallback_ = !gt3_shot_ && left_ > 0;
+    clip_ = -1, t_ = 0;
+}
+
 bool StartCamera::step() {
     if (prologue_.step()) return true;
-    if ((!motion_ && !fallback_) || left_ <= 0) return false;
+    if ((!motion_ && !gt3_shot_ && !fallback_) || left_ <= 0) return false;
     --left_;
     if (motion_) {
         const int c = choose(float(left_) / 60);
@@ -133,6 +145,28 @@ bool StartCamera::step() {
 bool StartCamera::pose(ViewPose& out, const gt3r::render::Mat4* car_body) const {
     if (prologue_.active()) return car_body && prologue_.pose(*car_body, out);
     if (!active()) return false;
+    if (gt3_shot_ && car_body) {
+        const float u = std::clamp(1.0f - float(left_) / 600.0f, 0.0f, 1.0f);
+        const RVec e_local{gt3_shot_->eye[0].at(u), gt3_shot_->eye[1].at(u), -gt3_shot_->eye[2].at(u)};
+        const RVec t_local{gt3_shot_->look[0].at(u), gt3_shot_->look[1].at(u), -gt3_shot_->look[2].at(u)};
+        const RVec eye = car_body->transform_point(e_local);
+        const RVec target = car_body->transform_point(t_local);
+        const RVec to = target - eye;
+        const float d = render::length(to);
+        if (d > 1e-3f) {
+            const RVec fwd = to * (1.0f / d);
+            RVec right = render::cross(fwd, {0, 1, 0});
+            right = render::length(right) < 1e-4f ? RVec{1, 0, 0} : render::normalize(right);
+            const RVec up = render::cross(right, fwd);
+            out.eye = eye;
+            out.view.m = {right.x, up.x, -fwd.x, 0, right.y, up.y, -fwd.y, 0, right.z, up.z, -fwd.z, 0,
+                          -render::dot(right, eye), -render::dot(up, eye), render::dot(fwd, eye), 1};
+            const float fov_deg = gt3_shot_->lens.empty() ? 35.0f : gt3_shot_->lens.at(u);
+            out.fov = fov_deg * 3.14159265f / 180.0f;
+            out.body_hidden = false;
+            return true;
+        }
+    }
     if (fallback_) {
         const float u = total_ > 0 ? 1.0f - float(left_) / float(total_) : 1.0f;
         const RVec origin = rv(car_pos_);

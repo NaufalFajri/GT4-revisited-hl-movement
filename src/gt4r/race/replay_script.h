@@ -10,6 +10,13 @@
 #include <functional>
 #include <vector>
 
+namespace gt3r::race {
+struct GtrcScript;
+}
+namespace gt4r::course {
+struct Runway;
+}
+
 namespace gt4r::race {
 
 // Keys of (t, value), t ascending in 0..1; straight lines between them.
@@ -162,5 +169,10 @@ private:
     size_t index_ = 0;
     int frames_ = 0, dissolve_ = 0, dissolve_length_ = 0;
 };
+
+// Converts a GT3/GTC GTRC replay camera script (course slot 34) into a ReplayScript.
+ReplayScript gtrc_to_replay_script(const gt3r::race::GtrcScript& gtrc);
+// Builds a scenic pre-grid ReplayScript from a GT3/GTC GTRC script's stills or trackside shots.
+ReplayScript gtrc_to_scenic_script(const gt3r::race::GtrcScript& gtrc, const course::Runway& road);
 
 } // namespace gt4r::race

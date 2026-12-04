@@ -589,6 +589,21 @@ std::optional<Bytes> Gt3Bridge::read_brake_parts() const {
     return std::nullopt;
 }
 
+std::optional<Bytes> Gt3Bridge::read_disc_file_for_course(const std::string& gt4_course_label, const std::string& vfs_path) const {
+    std::lock_guard lock(mutex_);
+    for (const Slot& s : slots_) {
+        if (!s.vfs || !s.enabled) continue;
+        if (s.course_sources.count(gt4_course_label)) {
+            if (std::optional<Bytes> b = s.vfs->read(vfs_path)) return b;
+        }
+    }
+    for (const Slot& s : slots_) {
+        if (!s.vfs || !s.enabled) continue;
+        if (std::optional<Bytes> b = s.vfs->read(vfs_path)) return b;
+    }
+    return std::nullopt;
+}
+
 void Gt3Bridge::init_pictures_locked(const Slot& s) const {
     if (s.pictures_scanned || !s.vfs || !s.disc) return;
     s.pictures_scanned = true;

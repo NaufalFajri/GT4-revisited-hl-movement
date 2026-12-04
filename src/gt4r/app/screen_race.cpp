@@ -67,6 +67,7 @@
 #include "gt4r/sim/race_tires.h"
 #include "gt4r/race/start_camera.h"
 #include "gt4r/race/start_rule.h"
+#include "race/replay_cameras.h"
 #include "gt4r/app/race_photo.h"
 #include "gt4r/photo/film.h"
 #include "gt4r/photo/picture.h"
@@ -873,6 +874,18 @@ public:
                 LOG_WARN("Scenic shots: %s", e.what());
             }
         }
+        if (replay_script_.records.empty()) {
+            const ByteSpan gtrc_sec = world_->course().section(gt3r::course::kSlotReplayCameras);
+            if (gt3r::race::GtrcScript::is_gtrc(gtrc_sec)) {
+                try {
+                    const gt3r::race::GtrcScript gtrc = gt3r::race::GtrcScript::parse(gtrc_sec);
+                    replay_script_ = race::gtrc_to_replay_script(gtrc);
+                    if (scenic_script_.records.empty()) scenic_script_ = race::gtrc_to_scenic_script(gtrc, world_->course().road());
+                } catch (const std::exception& e) {
+                    LOG_WARN("GT3 replay cameras: %s", e.what());
+                }
+            }
+        }
         for (int k = 0; k < 2; ++k)
             if (const ByteSpan mot = world_->course().section(k ? race::kSlotReplayStartMotion : race::kSlotStartMotion); race::CameraMotion::is_motion(mot)) {
                 try {
@@ -890,6 +903,20 @@ public:
                         LOG_WARN("Start shots: %s", e.what());
                     }
                 }
+        if (start_motion_.clips.empty() && start_paths_[0].records.empty() && app.gt3_bridge()) {
+            if (const std::optional<Bytes> sc = app.gt3_bridge()->read_disc_file_for_course(setup.course, "cameras/start.cam");
+                sc && gt3r::race::GtrcScript::is_gtrc(*sc)) {
+                try {
+                    const gt3r::race::GtrcScript st = gt3r::race::GtrcScript::parse(*sc);
+                    if (!st.records.empty()) {
+                        const race::ReplayScript conv = race::gtrc_to_replay_script(st);
+                        if (!conv.records.empty()) gt3_start_shot_ = conv.records[0];
+                    }
+                } catch (const std::exception& e) {
+                    LOG_WARN("GT3 start camera: %s", e.what());
+                }
+            }
+        }
         for (const course::Runway::Triangle& t : world_->course().road().triangles) stop_area_ = stop_area_ || (t.kind & 4) != 0;
         if (disc_ && disc_->info().game == Game::GT4) release_ = sim::Program::load(*disc_).release();
         {
@@ -1087,7 +1114,7 @@ public:
         // player's car too, the start's hold under the replay's start shots, then the course's replay cameras, the cars
         // not heard (the original's Tsukuba page, reference/14-prologue/round5). A lesson's page plays the lesson's recorded run
         // (✔ the original's lesson 1, its car on our run's line: reference/37-prologue-medal).
-        preview_ = gt3_road_ && setup_.skip == 0;
+        preview_ = gt3_road_ && app_ && app_->db() && app_->db()->prologue() && setup_.skip == 0;
         preview_pads_ = preview_ ? &recorded_run() : nullptr;
         if (preview_pads_ && preview_pads_->pads.empty()) preview_pads_ = nullptr;
         preview_at_ = 0;
@@ -1215,6 +1242,10 @@ public:
         const int hold = hold_steps >= 0 ? hold_steps : replay ? flow_.hold_total() : flow_.hold_left();
         if (m.clips.empty() && !start_paths_[replay ? 1 : 0].records.empty()) {
             start_camera_.begin_prologue(&start_paths_[replay ? 1 : 0], replay, hold);
+            return;
+        }
+        if (m.clips.empty() && gt3_start_shot_) {
+            start_camera_.begin_gt3(&*gt3_start_shot_, replay, hold);
             return;
         }
         start_camera_.begin(m.clips.empty() ? nullptr : &m, replay, hold, grid, replay && hold_steps < 0 && !history_.empty() ? history_[0][0] : world_->cars()[0]);
@@ -3331,6 +3362,7 @@ private:
     race::ResultBoard::Words result_words_;
     race::ReplayScript scenic_script_;
     race::ScenicCamera scenic_;
+    std::optional<race::ReplayRecord> gt3_start_shot_;
     // A replay's states and pit stages (RaceWorld::pit_stage) about the step it shows; a film's frames whole.
     StepWindow<std::vector<race::CarState>> history_;
     StepWindow<std::vector<u8>> pit_history_;

@@ -86,6 +86,10 @@ public:
     // Reads race/brake.bin from an enabled bridged disc for CarVisual::build_gt3.
     std::optional<Bytes> read_brake_parts() const;
 
+    // Reads a VFS file (e.g. "cameras/start.cam") from the bridged disc owning `gt4_course_label`
+    // (or any enabled slot as fallback).
+    std::optional<Bytes> read_disc_file_for_course(const std::string& gt4_course_label, const std::string& vfs_path) const;
+
     // Extracts a car thumbnail (`logo = false`) or car logo (`logo = true`) from the bridged disc's
     // .pmb atlases on demand (nullopt if none exists on the disc).
     std::optional<gt3r::Tex1::Image> read_car_picture(const std::string& gt4_label, bool logo) const;

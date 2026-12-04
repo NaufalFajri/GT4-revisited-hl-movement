@@ -274,10 +274,10 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
             const size_t count = std::min<size_t>(pids->size(), 64);
             for (size_t i = 0; i < count; ++i) {
                 const u32 rgb = colors_.rgb((*pids)[i]);
-                d.paints.push_back({"Color " + std::to_string(i + 1), {u8(rgb & 0xFFu), u8((rgb >> 8) & 0xFFu), u8((rgb >> 16) & 0xFFu)}});
+                d.paints.push_back({"", {u8(rgb & 0xFFu), u8((rgb >> 8) & 0xFFu), u8((rgb >> 16) & 0xFFu)}});
             }
         }
-        if (d.paints.empty()) d.paints.push_back({"Default", {200, 200, 200}});
+        if (d.paints.empty()) d.paints.push_back({"", {200, 200, 200}});
 
         const gt3r::data::CarDatabase::EngineSound es = db_.engine_sound(c);
         sources_[gt4_label] = Gt3CarSource{c.label, body->model, engine->sound_id, es.variant};

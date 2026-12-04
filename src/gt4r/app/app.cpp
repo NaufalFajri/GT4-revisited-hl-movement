@@ -358,7 +358,11 @@ bool App::init(int argc, char** argv) {
     if (recorder_) apply_sound(); // (no music in a recording)
     if (disc_path.empty()) disc_path = config_.get("game", "disc").value_or("");
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
-    if (gt3_disc_path.empty()) gt3_disc_path = config_.get("gt3", "disc").value_or("");
+    const bool gt3_from_cli = !gt3_disc_path.empty();
+    if (!gt3_from_cli) {
+        gt3_disc_path = config_.get("gt3", "disc").value_or("");
+        gt3_enabled_ = config_.get("gt3", "enabled").value_or("on") != "off";
+    }
     if (!gt3_disc_path.empty()) gt3_error_ = open_gt3_disc(gt3_disc_path);
     if (disc_) {
         push(make_hub_screen());
@@ -529,12 +533,22 @@ void App::request_gt3_disc(std::string path) {
     SDL_UnlockMutex(dialog_mutex_);
 }
 
+void App::set_gt3_bridge_enabled(bool on) {
+    if (gt3_enabled_ == on) return;
+    gt3_enabled_ = on;
+    config_.set("gt3", "enabled", on ? "on" : "off");
+    save_config();
+    if (db_) sync_gt3_bridge();
+}
+
 void App::sync_gt3_bridge() {
-    if (!db_ || !gt3_bridge_ || db_->prologue()) return;
+    if (!db_ || db_->prologue()) return;
     db_->remove_cars_with_prefix("gt3://");
-    std::vector<db::ModCarDef> defs = gt3_bridge_->build_mod_cars(*db_, db_->makers());
-    const std::vector<std::string> added = db_->add_extra_cars(std::move(defs));
-    LOG_INFO("GT3 bridge: added %zu cars from %s", added.size(), gt3_bridge_->path().c_str());
+    if (gt3_bridge_ && gt3_enabled_) {
+        std::vector<db::ModCarDef> defs = gt3_bridge_->build_mod_cars(*db_, db_->makers());
+        const std::vector<std::string> added = db_->add_extra_cars(std::move(defs));
+        LOG_INFO("GT3 bridge: added %zu cars from %s", added.size(), gt3_bridge_->path().c_str());
+    }
     ++mods_generation_;
 }
 
@@ -714,7 +728,11 @@ SDL_AppResult App::iterate() {
     gt3_chosen.swap(gt3_dialog_result_);
     mod.swap(dropped_mod_);
     SDL_UnlockMutex(dialog_mutex_);
-    if (!gt3_chosen.empty()) gt3_error_ = open_gt3_disc(gt3_chosen);
+    if (!gt3_chosen.empty()) {
+        gt3_enabled_ = true;
+        config_.set("gt3", "enabled", "on");
+        gt3_error_ = open_gt3_disc(gt3_chosen);
+    }
     if (!mod.empty() && disc_) push(make_settings_screen(*this, kModsPage, mod)); // a .zip dropped: the Mods page installs it
     if (!chosen.empty()) {
         last_error_ = open_disc(chosen);

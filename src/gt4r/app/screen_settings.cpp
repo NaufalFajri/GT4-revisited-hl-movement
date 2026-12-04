@@ -150,7 +150,7 @@ public:
             ui.tab(x, 25, 17, kNames[i], i == page_, on_tabs_ && i == page_);
             x += tabs_[i].w + 6;
         }
-        if (page_ == kMods && mod_.empty() && app.vfs() && app.vfs()->mods().empty())
+        if (page_ == kMods && mod_.empty() && app.vfs() && app.vfs()->mods().empty() && !app.gt3_bridge_loaded())
             ui.text(30, 150, "No mods are installed.", colors::kDim);
         rows_.render(ui, {20, 48, 600, 17 * 16 + 1}, !on_tabs_);
         if (!message_.empty()) ui.text(24, 327, Ui::elide(message_, 590), message_bad_ ? colors::kBad : colors::kGood);
@@ -546,14 +546,16 @@ private:
             for (const std::string& line : Ui::wrap(app.last_error(), 560)) rows_.info(line, "");
         }
         rows_.heading("Gran Turismo 3 bridge");
-        if (const Gt3Bridge* gt3 = app.gt3_bridge()) {
+        if (const Gt3Bridge* gt3 = app.gt3_bridge_loaded()) {
             const gt3r::DiscInfo& gi = gt3->info();
-            const std::string count = gt3->car_count() ? " (" + std::to_string(gt3->car_count()) + " bridged)" : "";
-            rows_.info("GT3 disc", gi.description + count);
+            std::string status = gi.description;
+            if (!app.gt3_bridge_enabled()) status += " (disabled in Mods)";
+            else if (gt3->car_count()) status += " (" + std::to_string(gt3->car_count()) + " bridged)";
+            rows_.info("GT3 disc", status);
         }
-        PageRow& gt3_row = rows_.action("GT3 disc image", app.gt3_bridge() ? gt3r::platform::disc_file_name(app.gt3_bridge()->path()) : std::string("none"),
+        PageRow& gt3_row = rows_.action("GT3 disc image", app.gt3_bridge_loaded() ? gt3r::platform::disc_file_name(app.gt3_bridge_loaded()->path()) : std::string("none"),
                                         "choose .iso or .chd", [a] { a->show_open_gt3_dialog(); });
-        if (app.gt3_bridge()) gt3_row.other = [a] { a->close_gt3_disc(); }, gt3_row.other_hint = "clear";
+        if (app.gt3_bridge_loaded()) gt3_row.other = [a] { a->close_gt3_disc(); }, gt3_row.other_hint = "clear";
         if (!app.gt3_error().empty()) {
             rows_.info("GT3 disc could not be opened", "").bad = true;
             for (const std::string& line : Ui::wrap(app.gt3_error(), 560)) rows_.info(line, "");
@@ -692,6 +694,14 @@ private:
                               if (!pack_picking_) say("A folder picker could not be shown.", true);
                           });
         });
+        if (const Gt3Bridge* gt3 = app.gt3_bridge_loaded()) {
+            rows_.heading("Disc bridges");
+            PageRow& r = rows_.choice("Gran Turismo 3", {"Not used", "Used"}, app.gt3_bridge_enabled(),
+                                      [a](size_t i) { a->set_gt3_bridge_enabled(i == 1); });
+            r.value = std::string(app.gt3_bridge_enabled() ? "Used" : "Not used") + "   " +
+                      gt3r::platform::disc_file_name(gt3->path()) +
+                      (gt3->car_count() ? " (" + count_text(gt3->car_count(), "car", "cars") + ")" : "");
+        }
         if (!app.vfs() || app.vfs()->mods().empty()) return;
         rows_.heading("The upper one wins where two change the same file");
         for (const settings::ModPlace& place : places(app))

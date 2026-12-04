@@ -113,8 +113,11 @@ public:
     void close_gt3_disc();
     void show_open_gt3_dialog();
     void request_gt3_disc(std::string path);
-    Gt3Bridge* gt3_bridge() { return gt3_bridge_.get(); }
-    const Gt3Bridge* gt3_bridge() const { return gt3_bridge_.get(); }
+    Gt3Bridge* gt3_bridge() { return gt3_enabled_ ? gt3_bridge_.get() : nullptr; }
+    const Gt3Bridge* gt3_bridge() const { return gt3_enabled_ ? gt3_bridge_.get() : nullptr; }
+    const Gt3Bridge* gt3_bridge_loaded() const { return gt3_bridge_.get(); }
+    bool gt3_bridge_enabled() const { return gt3_enabled_; }
+    void set_gt3_bridge_enabled(bool on);
     const std::string& gt3_error() const { return gt3_error_; }
     // The discs opened before ([game] recent1.., the latest first), what each was then, and one taken off the list.
     std::vector<std::string> recent_discs() const;
@@ -349,6 +352,7 @@ private:
     std::unique_ptr<gt3r::AudioEngine> audio_;
     std::unique_ptr<Disc> disc_;
     std::unique_ptr<Gt3Bridge> gt3_bridge_;
+    bool gt3_enabled_ = true;
     std::string gt3_error_;
     std::string gt3_dialog_result_;
     void sync_gt3_bridge();

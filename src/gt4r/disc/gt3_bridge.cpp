@@ -84,18 +84,22 @@ std::string fold_utf8_latin(std::string_view s) {
     return out;
 }
 
+std::string normalize_maker_key(std::string_view s) {
+    const std::string folded = gt3r::to_lower(fold_utf8_latin(s));
+    std::string out;
+    out.reserve(folded.size());
+    for (char c : folded)
+        if (c != ' ' && c != '-' && c != '_' && c != '.') out.push_back(c);
+    return out;
+}
+
 std::string match_maker(const std::string& gt3_maker, const std::map<std::string, std::string>& gt4_makers) {
     if (gt3_maker.empty()) return {};
-    const std::string low = gt3r::to_lower(fold_utf8_latin(gt3_maker));
-    if (const auto it = gt4_makers.find(low); it != gt4_makers.end()) return it->second;
-
-    std::string underscored = low;
-    for (char& c : underscored)
-        if (c == ' ' || c == '-') c = '_';
-    if (const auto it = gt4_makers.find(underscored); it != gt4_makers.end()) return it->second;
+    const std::string key = normalize_maker_key(gt3_maker);
+    if (const auto it = gt4_makers.find(key); it != gt4_makers.end()) return it->second;
 
     static const std::pair<const char*, const char*> kAliases[] = {
-        {"mercedes-benz", "mercedes"},
+        {"mercedesbenz", "mercedes"},
         {"vw", "volkswagen"},
         {"mine's", "mines"},
         {"tom's", "toms"},
@@ -103,7 +107,7 @@ std::string match_maker(const std::string& gt3_maker, const std::map<std::string
         {"tickford", "fpv"},
     };
     for (const auto& [k, v] : kAliases)
-        if (low == k)
+        if (key == k)
             if (const auto it = gt4_makers.find(v); it != gt4_makers.end()) return it->second;
 
     return {};
@@ -178,8 +182,8 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
     }
 
     std::map<std::string, std::string> gt4_makers;
-    for (const auto& [_, name] : gt4_db.tuners()) gt4_makers[gt3r::to_lower(fold_utf8_latin(name))] = name;
-    for (const auto& [_, name] : makers) gt4_makers[gt3r::to_lower(fold_utf8_latin(name))] = name;
+    for (const auto& [_, name] : gt4_db.tuners()) gt4_makers[normalize_maker_key(name)] = name;
+    for (const auto& [_, name] : makers) gt4_makers[normalize_maker_key(name)] = name;
     const std::string polyphony = match_maker("polyphony", gt4_makers);
 
     std::set<std::string> used_labels;

@@ -19,7 +19,6 @@
 #include "gt4r/menu/runtime_internal.h"
 
 #include "base/file.h"
-#include "base/log.h"
 #include "formats/png_reader.h"
 
 #include <algorithm>
@@ -38,7 +37,6 @@ void add_to(GameNatives& n, const std::shared_ptr<Module>& lists, bool for_sale_
     Database& d = n.db();
     if (!d.db) return;
     const db::ModCars& mods = d.db->mod_cars();
-    size_t added_here = 0, missed_here = 0;
     // A mod maker's list where it has a car to go on it.
     for (const db::ModMakerDef& m : d.db->mod_makers().makers()) {
         if (lists->find(m.key + "_carlist")) continue;
@@ -58,7 +56,6 @@ void add_to(GameNatives& n, const std::shared_ptr<Module>& lists, bool for_sale_
         const std::shared_ptr<script::Variable> list = maker == d.names.makers.end() ? nullptr : lists->find(maker->second + "_carlist");
         std::vector<Value>* items = list ? list->value.items() : nullptr;
         if (!items) {
-            ++missed_here;
             n.rt.note("mod car " + label + ": no list of its maker's cars in " + lists->path());
             continue;
         }
@@ -66,11 +63,9 @@ void add_to(GameNatives& n, const std::shared_ptr<Module>& lists, bool for_sale_
         for (const Value& v : *items) there = there || v.as_string() == label;
         if (there) continue;
         items->push_back(Value::string(label));
-        ++added_here;
         if (const std::shared_ptr<script::Variable> count = lists->find(maker->second + "_carnum"); count && count->value.kind == Kind::Int)
             count->value = Value::integer(count->value.i + 1);
     }
-    LOG_INFO("Mod car lists (%s): added %zu, missed %zu (total mods=%zu)", lists->path().c_str(), added_here, missed_here, mods.labels().size());
 }
 
 // The mods' makers on their countries' pages of GTmodeProject's NationData (and DealerData), once each.

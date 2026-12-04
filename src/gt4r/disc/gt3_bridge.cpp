@@ -3,7 +3,6 @@
 #include "base/config.h"
 #include "base/log.h"
 #include "gt4r/formats/db/car_parts.h"
-#include "gt4r/formats/db/mod_makers.h"
 #include "gt4r/formats/db/specdb.h"
 
 #include <algorithm>
@@ -31,9 +30,63 @@ std::string sanitize_label(const std::string& gt3_label, const std::set<std::str
     return base;
 }
 
+// Folds common UTF-8 accented Latin characters (e.g. Citroën -> Citroen) and smart quotes
+// into plain ASCII so maker matching and GT4's UI font handle them cleanly.
+std::string fold_utf8_latin(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const u8 c = u8(s[i]);
+        if (c < 0x80) {
+            out.push_back(char(c));
+            ++i;
+            continue;
+        }
+        // UTF-8 2-byte Latin-1 Supplement: C3 80..BF (U+00C0..U+00FF)
+        if (c == 0xC3 && i + 1 < s.size()) {
+            const u8 b = u8(s[i + 1]);
+            char mapped = 0;
+            if (b >= 0x80 && b <= 0x85) mapped = 'A';
+            else if (b == 0x87) mapped = 'C';
+            else if (b >= 0x88 && b <= 0x8B) mapped = 'E';
+            else if (b >= 0x8C && b <= 0x8F) mapped = 'I';
+            else if (b == 0x91) mapped = 'N';
+            else if (b >= 0x92 && b <= 0x96) mapped = 'O';
+            else if (b >= 0x99 && b <= 0x9C) mapped = 'U';
+            else if (b == 0x9D) mapped = 'Y';
+            else if (b >= 0xA0 && b <= 0xA5) mapped = 'a';
+            else if (b == 0xA7) mapped = 'c';
+            else if (b >= 0xA8 && b <= 0xAB) mapped = 'e';
+            else if (b >= 0xAC && b <= 0xAF) mapped = 'i';
+            else if (b == 0xB1) mapped = 'n';
+            else if (b >= 0xB2 && b <= 0xB6) mapped = 'o';
+            else if (b >= 0xB9 && b <= 0xBC) mapped = 'u';
+            else if (b == 0xBD || b == 0xBF) mapped = 'y';
+            if (mapped) {
+                out.push_back(mapped);
+                i += 2;
+                continue;
+            }
+        }
+        // UTF-8 3-byte smart quotes / dashes: E2 80 98..9D
+        if (c == 0xE2 && i + 2 < s.size() && u8(s[i + 1]) == 0x80) {
+            const u8 b = u8(s[i + 2]);
+            if (b == 0x98 || b == 0x99) { out.push_back('\''); i += 3; continue; }
+            if (b == 0x9C || b == 0x9D) { out.push_back('"'); i += 3; continue; }
+            if (b == 0x93 || b == 0x94) { out.push_back('-'); i += 3; continue; }
+        }
+        // Skip other multi-byte sequences cleanly
+        if ((c & 0xE0) == 0xC0) i += 2;
+        else if ((c & 0xF0) == 0xE0) i += 3;
+        else if ((c & 0xF8) == 0xF0) i += 4;
+        else ++i;
+    }
+    return out;
+}
+
 std::string match_maker(const std::string& gt3_maker, const std::map<std::string, std::string>& gt4_makers) {
     if (gt3_maker.empty()) return {};
-    const std::string low = gt3r::to_lower(gt3_maker);
+    const std::string low = gt3r::to_lower(fold_utf8_latin(gt3_maker));
     if (const auto it = gt4_makers.find(low); it != gt4_makers.end()) return it->second;
 
     std::string underscored = low;
@@ -125,47 +178,35 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
     }
 
     std::map<std::string, std::string> gt4_makers;
-    for (const auto& [_, name] : gt4_db.tuners()) gt4_makers[gt3r::to_lower(name)] = name;
-    for (const auto& [_, name] : makers) gt4_makers[gt3r::to_lower(name)] = name;
-
-    // Register any GT3-only brands (such as NOMAD, Lamborghini, etc.) via ModMakers
-    // so they appear under their own brand instead of falling back to the donor's maker.
-    std::vector<db::ModMakerDef> extra_makers;
-    std::set<std::string> seen_extra_makers;
-    for (const gt3r::data::Car& c : db_.cars()) {
-        if (c.maker.empty()) continue;
-        if (!match_maker(c.maker, gt4_makers).empty()) continue;
-        const std::string key = db::maker_match_key(c.maker);
-        if (key.empty() || !seen_extra_makers.insert(key).second) continue;
-        db::ModMakerDef mm;
-        mm.key = key;
-        mm.name = c.maker;
-        mm.country = "JP";
-        mm.mod = "gt3";
-        mm.file = "gt3://" + key;
-        extra_makers.push_back(std::move(mm));
-    }
-    if (!extra_makers.empty()) gt4_db.add_extra_makers(std::move(extra_makers));
+    for (const auto& [_, name] : gt4_db.tuners()) gt4_makers[gt3r::to_lower(fold_utf8_latin(name))] = name;
+    for (const auto& [_, name] : makers) gt4_makers[gt3r::to_lower(fold_utf8_latin(name))] = name;
+    const std::string polyphony = match_maker("polyphony", gt4_makers);
 
     std::set<std::string> used_labels;
     for (const db::CarEntry& c : gt4_db.cars()) used_labels.insert(c.label);
 
-    LOG_INFO("GT3 bridge: scanning %zu GT3 cars (donor=%s)", db_.cars().size(), fallback_donor.c_str());
+    LOG_INFO("GT3 bridge: scanning %zu GT3 cars (donor=%s, fallback_brand=%s)", db_.cars().size(), fallback_donor.c_str(),
+             polyphony.empty() ? "donor" : polyphony.c_str());
 
+    size_t skipped_parts = 0, skipped_model = 0;
     for (const gt3r::data::Car& c : db_.cars()) {
-        if (c.bytes.size() > 0xF7 && !gt3r::data::car_region_offered(c.bytes[0xF7], db_.language())) continue;
-
         const auto body = db_.body(c.parts[5]);
         const auto chassis = db_.chassis(c.parts[3]);
         const auto engine = db_.engine(c.parts[6]);
         const auto dt = db_.drivetrain(c.parts[13]);
         const auto gear = db_.gearbox(c.parts[18]);
-        if (!body || !chassis || !engine || !dt || !gear || body->model.empty()) continue;
+        if (!body || !chassis || !engine || !dt || !gear || body->model.empty()) {
+            ++skipped_parts;
+            continue;
+        }
 
         // Verify the GT3 car's model actually exists on the GT3 disc.
         const std::string day_path = "cars/day/" + body->model;
         const std::string menu_path = "menu/cars/" + body->model;
-        if (!vfs_->exists(day_path) && !vfs_->exists(menu_path)) continue;
+        if (!vfs_->exists(day_path) && !vfs_->exists(menu_path)) {
+            ++skipped_model;
+            continue;
+        }
 
         const std::string gt4_label = sanitize_label(c.label, used_labels);
         used_labels.insert(gt4_label);
@@ -174,10 +215,10 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
         d.label = gt4_label;
         d.file = "gt3://" + c.label;
         d.mod = "gt3";
-        d.name = !c.latin_name.empty() ? c.latin_name : c.name;
+        d.name = fold_utf8_latin(!c.latin_name.empty() ? c.latin_name : c.name);
         if (d.name.empty()) d.name = c.label;
         d.maker = match_maker(c.maker, gt4_makers);
-        if (d.maker.empty() && !c.maker.empty()) d.maker = c.maker;
+        if (d.maker.empty()) d.maker = polyphony;
         const u8 drive = dt->drive_type < 5 ? dt->drive_type : 0;
         d.donor = !donors[drive].empty() ? donors[drive] : fallback_donor;
         d.gt3_model = body->model;
@@ -235,6 +276,20 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
         sources_[gt4_label] = Gt3CarSource{c.label, body->model, engine->sound_id, es.variant};
         defs.push_back(std::move(d));
     }
+
+    if (skipped_parts || skipped_model)
+        LOG_INFO("GT3 bridge: skipped %zu (missing parts) + %zu (missing model)", skipped_parts, skipped_model);
+    if (skipped_parts || skipped_model)
+        LOG_INFO("GT3 bridge: skipped %zu (missing parts) + %zu (missing model)", skipped_parts, skipped_model);
+
+    // Audit: check if any car model files under cars/day/ are not in db_.cars().
+    std::set<std::string> used_models;
+    for (const auto& [_, src] : sources_) used_models.insert(src.gt3_model);
+    size_t unreferenced_models = 0;
+    for (const std::string& m : vfs_->list_dir("cars/day/"))
+        if (!used_models.count(m)) ++unreferenced_models;
+    if (unreferenced_models)
+        LOG_INFO("GT3 bridge: %zu model files in cars/day/ are not in GT3 paramdb", unreferenced_models);
 
     return defs;
 }

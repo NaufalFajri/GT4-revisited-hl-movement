@@ -300,6 +300,7 @@ private:
     void run(App& app, bool from_boot) {
         try {
             menu::Runtime::Config config;
+            config.gt3_bridge = app.gt3_bridge();
             gt3r::Vfs* vfs = app.vfs();
             config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
             Disc* disc = app.disc();

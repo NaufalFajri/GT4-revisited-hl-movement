@@ -760,6 +760,7 @@ std::shared_ptr<audio::RacePlaylist> new_game_playlist(App& app) {
     if (!app.vfs()) return nullptr;
     try {
         menu::Runtime::Config config;
+        config.gt3_bridge = app.gt3_bridge();
         gt3r::Vfs* vfs = app.vfs();
         config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
         if (Disc* disc = app.disc()) config.program_image = [disc] { return disc->program_image(); }, config.region = disc->info().region, config.product = disc->info().product;
@@ -3594,6 +3595,7 @@ public:
         // A scripted run with the race's menus: menus of its own, booted as the game's.
         if (!chosen && !setup_.sequence.empty() && !menu::quick_project(setup_.sequence).empty()) {
             menu::Runtime::Config config;
+            config.gt3_bridge = app.gt3_bridge();
             gt3r::Vfs* vfs = app.vfs();
             config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
             if (Disc* disc = app.disc()) config.program_image = [disc] { return disc->program_image(); };

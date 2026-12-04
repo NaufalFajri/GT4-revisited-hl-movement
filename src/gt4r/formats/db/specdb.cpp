@@ -329,7 +329,7 @@ std::vector<std::string> SpecDb::remove_mod_cars() {
         }
     }
     for (const ModCarStatus& s : mods_->statuses())
-        if (!listed.count(s.file)) gone.insert(s.file);
+        if (s.file.rfind("gt3://", 0) != 0 && !listed.count(s.file)) gone.insert(s.file);
     if (gone.empty()) return {};
     const ModCars::Removed r = mods_->remove(gone);
     for (auto& [name, t] : tables_) {

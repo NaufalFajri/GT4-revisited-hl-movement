@@ -81,6 +81,7 @@ Value call(script::Vm& vm, const std::string& path, std::vector<Value> args) { r
 
 menu::RuntimeConfig menus_config(App& app) {
     menu::RuntimeConfig config;
+    config.gt3_bridge = app.gt3_bridge();
     gt3r::Vfs* vfs = app.vfs();
     config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
     if (Disc* disc = app.disc()) {

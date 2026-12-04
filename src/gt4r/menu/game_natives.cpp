@@ -5,6 +5,7 @@
 // values behind them are the runtime's GameState and the disc's car database.
 // docs/formats/menu.md ("The game's state") says what each answers and why.
 
+#include "base/log.h"
 #include "gt4r/disc/gt3_bridge.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/menu/game_internal.h"

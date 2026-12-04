@@ -415,6 +415,7 @@ private:
         if (!d) return fail(why);
         try {
             menu::RuntimeConfig config;
+            config.gt3_bridge = app_.gt3_bridge();
             gt3r::Vfs* vfs = app_.vfs();
             config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
             if (Disc* disc = app_.disc()) config.program_image = [disc] { return disc->program_image(); };

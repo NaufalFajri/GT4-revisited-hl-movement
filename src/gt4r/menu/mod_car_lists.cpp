@@ -13,6 +13,7 @@
 // country page its button (image/piece/tuner_logo2/<key>.png): the mod's pictures (ModMakers::picture). Arcade's makers'
 // page (ArcadeProject::MakerRoot) lists MakerData `<nation>_makers` that have cars: the key goes on its country's.
 
+#include "gt4r/disc/gt3_bridge.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/formats/db/mod_makers.h"
 #include "gt4r/menu/game_internal.h"
@@ -132,6 +133,25 @@ void add_mod_makers_to_nations(GameNatives& n) {
 } // namespace
 
 std::optional<std::pair<float, float>> mod_picture_size(Runtime& rt, const std::string& path) {
+    if (const Gt3Bridge* gt3 = rt.config().gt3_bridge) {
+        std::string_view p(path);
+        while (!p.empty() && p[0] == '/') p.remove_prefix(1);
+        if (p.rfind("image/", 0) == 0) p.remove_prefix(6);
+        if (p.rfind("piece/", 0) == 0) {
+            p.remove_prefix(6);
+            if (const size_t slash = p.find('/'); slash != std::string_view::npos) {
+                const std::string_view folder = p.substr(0, slash);
+                std::string_view file = p.substr(slash + 1);
+                if (const size_t dot = file.rfind('.'); dot != std::string_view::npos) file = file.substr(0, dot);
+                const std::string label(file);
+                if (gt3->find(label)) {
+                    if (folder == "car_mini" || folder == "car_pict") return gt3->car_picture_size(label, false);
+                    if (folder == "car_logo" || folder == "car_logo2") return gt3->car_picture_size(label, true);
+                    return std::nullopt;
+                }
+            }
+        }
+    }
     const std::shared_ptr<GameNatives> n = natives_of(rt);
     if (!n || !n->db().db) return std::nullopt;
     const std::optional<db::ModPicture> p = n->db().db->mod_picture(path);

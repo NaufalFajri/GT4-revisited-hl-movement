@@ -4,6 +4,7 @@
 // at runtime without pre-extracting or processing assets.
 
 #include "disc/disc.h"
+#include "formats/tex1.h"
 #include "game/data/car_database.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "race/paint.h"
@@ -53,9 +54,23 @@ public:
     // Reads GT3's race/brake.bin for CarVisual::build_gt3.
     std::optional<Bytes> read_brake_parts() const;
 
+    // Extracts a car thumbnail (`logo = false`) or car logo (`logo = true`) from GT3's
+    // arcade*.pmb / gt_mode*.pmb atlases on demand (nullopt if none exists on the disc).
+    std::optional<gt3r::Tex1::Image> read_car_picture(const std::string& gt4_label, bool logo) const;
+    std::optional<std::pair<float, float>> car_picture_size(const std::string& gt4_label, bool logo) const;
+
     size_t car_count() const { return sources_.size(); }
 
 private:
+    struct PmbSprite {
+        std::string pmb_path;
+        u32 image_index = 0;
+        std::array<float, 8> uv{};
+        float w = 0, h = 0;
+    };
+    void init_pictures_locked() const;
+    std::optional<gt3r::Tex1::Image> crop_sprite_locked(const PmbSprite& sp) const;
+
     std::string path_;
     std::unique_ptr<gt3r::Disc> disc_;
     std::shared_ptr<gt3r::Vfs> vfs_;
@@ -63,6 +78,9 @@ private:
     gt3r::race::CarColors colors_;
     mutable std::mutex mutex_;
     std::map<std::string, Gt3CarSource> sources_;
+    mutable bool pictures_scanned_ = false;
+    mutable std::map<std::string, PmbSprite> thumbs_, logos_;
+    mutable std::map<std::pair<std::string, u32>, gt3r::Tex1::Image> atlas_cache_;
 };
 
 } // namespace gt4r

@@ -40,7 +40,27 @@ gt3r::Tex1::Image resized(const gt3r::PngImage& from, u32 w, u32 h) {
 
 std::optional<gt3r::Tex1::Image> mod_car_picture(App& app, const std::string& path,
                                                  const std::function<std::optional<gt3r::Tex1::Image>(const std::string&)>& disc) {
-    db::SpecDb* sdb = path.find("piece/") == std::string::npos ? nullptr : app.db();
+    if (path.find("piece/") == std::string::npos) return std::nullopt;
+    if (const Gt3Bridge* gt3 = app.gt3_bridge()) {
+        std::string_view p(path);
+        while (!p.empty() && p[0] == '/') p.remove_prefix(1);
+        if (p.rfind("image/", 0) == 0) p.remove_prefix(6);
+        if (p.rfind("piece/", 0) == 0) {
+            p.remove_prefix(6);
+            if (const size_t slash = p.find('/'); slash != std::string_view::npos) {
+                const std::string_view folder = p.substr(0, slash);
+                std::string_view file = p.substr(slash + 1);
+                if (const size_t dot = file.rfind('.'); dot != std::string_view::npos) file = file.substr(0, dot);
+                const std::string label(file);
+                if (gt3->find(label)) {
+                    if (folder == "car_mini" || folder == "car_pict") return gt3->read_car_picture(label, false);
+                    if (folder == "car_logo" || folder == "car_logo2") return gt3->read_car_picture(label, true);
+                    return std::nullopt;
+                }
+            }
+        }
+    }
+    db::SpecDb* sdb = app.db();
     if (!sdb) return std::nullopt;
     const std::optional<db::ModPicture> p = sdb->mod_picture(path);
     if (!p) return std::nullopt;

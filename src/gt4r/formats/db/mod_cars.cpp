@@ -1434,7 +1434,7 @@ std::optional<ModCars::Picture> ModCars::picture(std::string_view path) const {
     if (slash == std::string_view::npos) return std::nullopt;
     const std::string folder(path.substr(6, slash - 6)), label(path.substr(slash + 1, path.size() - 4 - slash - 1));
     const ModCarDef* d = def(label);
-    if (!d) return std::nullopt;
+    if (!d || !d->gt3_model.empty()) return std::nullopt;
     // The mod's files are named from its folder (the one cars/ is in).
     const std::string root = d->folder();
     auto own = [&](const std::string& p) { return p.empty() ? std::string() : p[0] == '/' ? p : root + p; };

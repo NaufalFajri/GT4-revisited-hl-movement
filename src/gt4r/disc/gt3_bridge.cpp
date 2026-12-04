@@ -2,8 +2,11 @@
 
 #include "base/config.h"
 #include "base/log.h"
+#include "formats/gs_memory.h"
+#include "formats/menu/pmb.h"
 #include "gt4r/formats/db/car_parts.h"
 #include "gt4r/formats/db/specdb.h"
+#include "menu/menu_scene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -323,6 +326,151 @@ std::optional<Bytes> Gt3Bridge::read_car_model(const std::string& gt4_label, boo
 std::optional<Bytes> Gt3Bridge::read_brake_parts() const {
     std::lock_guard lock(mutex_);
     return vfs_ ? vfs_->read("race/brake.bin") : std::nullopt;
+}
+
+void Gt3Bridge::init_pictures_locked() const {
+    if (pictures_scanned_ || !vfs_ || !disc_) return;
+    pictures_scanned_ = true;
+
+    std::set<std::string> gt3_labels;
+    for (const auto& [_, src] : sources_) gt3_labels.insert(src.gt3_label);
+
+    std::string lang = "US";
+    if (disc_->info().region == gt3r::Region::Japan) lang = "JP";
+    else if (disc_->info().region == gt3r::Region::Europe) lang = "UK";
+
+    std::vector<std::string> files = gt3r::menu::list_menu_files(*vfs_, lang, ".pmb");
+    if (files.empty() && lang != "US") files = gt3r::menu::list_menu_files(*vfs_, "US", ".pmb");
+
+    auto strip_suffix = [](const std::string& s, const char* suffix) -> std::optional<std::string> {
+        const size_t n = std::strlen(suffix);
+        if (s.size() > n && s.compare(s.size() - n, n, suffix) == 0) return s.substr(0, s.size() - n);
+        return std::nullopt;
+    };
+    auto match_car_label = [&](const std::string& name) -> std::string {
+        if (gt3_labels.count(name)) return name;
+        if (name.rfind("ar_", 0) == 0 && gt3_labels.count(name.substr(3))) return name.substr(3);
+        if (name.rfind("arm_", 0) == 0 && gt3_labels.count(name.substr(4))) return name.substr(4);
+        return {};
+    };
+
+    for (const std::string& pmb_path : files) {
+        const bool is_arcade = pmb_path.find("/arcade") != std::string::npos;
+        const bool is_gtmode = pmb_path.find("/gt_mode") != std::string::npos;
+        if (!is_arcade && !is_gtmode) continue;
+
+        const std::optional<Bytes> raw = vfs_->read(pmb_path);
+        if (!raw || !gt3r::menu::PmbFile::is_pmb(*raw)) continue;
+        gt3r::menu::PmbFile pmb;
+        try {
+            pmb = gt3r::menu::PmbFile::parse(*raw);
+        } catch (const std::exception&) {
+            continue;
+        }
+
+        std::function<void(const gt3r::menu::Element&)> visit_elem = [&](const gt3r::menu::Element& e) {
+            for (const gt3r::menu::Element& a : e.alt) visit_elem(a);
+            if (!e.image) return;
+            const PmbSprite sp{pmb_path, e.image->image, e.image->uv, e.w, e.h};
+            if (const std::optional<std::string> mini_base = strip_suffix(e.name, "_mini")) {
+                const std::string label = match_car_label(*mini_base);
+                if (!label.empty()) thumbs_.try_emplace(label, sp);
+                return;
+            }
+            const std::string label = match_car_label(e.name);
+            if (label.empty()) return;
+            if (is_arcade) {
+                if (e.w > 0 && e.w <= 140.0f && e.h > 0 && e.h <= 90.0f) thumbs_.try_emplace(label, sp);
+                else if (e.w > 140.0f) logos_.try_emplace(label, sp);
+            } else if (is_gtmode) {
+                logos_.try_emplace(label, sp);
+            }
+        };
+
+        for (const gt3r::menu::Page& page : pmb.pages) {
+            for (const gt3r::menu::Element& e : page.items) visit_elem(e);
+            for (const gt3r::menu::Layer& layer : page.layers) {
+                for (const gt3r::menu::Element& e : layer.elements) visit_elem(e);
+                for (const gt3r::menu::Element& e : layer.widgets) visit_elem(e);
+            }
+        }
+    }
+    LOG_INFO("GT3 bridge: indexed %zu thumbnails and %zu logos from .pmb atlases", thumbs_.size(), logos_.size());
+}
+
+std::optional<gt3r::Tex1::Image> Gt3Bridge::crop_sprite_locked(const PmbSprite& sp) const {
+    const auto key = std::make_pair(sp.pmb_path, sp.image_index);
+    auto it = atlas_cache_.find(key);
+    if (it == atlas_cache_.end()) {
+        const std::optional<Bytes> raw = vfs_->read(sp.pmb_path);
+        if (!raw) return std::nullopt;
+        gt3r::Tex1::Image decoded;
+        try {
+            const gt3r::menu::PmbFile pmb = gt3r::menu::PmbFile::parse(*raw);
+            if (sp.image_index >= pmb.images.size()) return std::nullopt;
+            const Bytes tex_bytes = pmb.image_data(*raw, sp.image_index);
+            if (!gt3r::Tex1::is_tex1(tex_bytes)) return std::nullopt;
+            const gt3r::Tex1 tex = gt3r::Tex1::parse(tex_bytes);
+            if (tex.textures.empty()) return std::nullopt;
+            gt3r::GsMemory gs;
+            tex.upload(tex_bytes, gs);
+            decoded = tex.decode(gs, 0);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        if (!decoded.width || !decoded.height || decoded.rgba.empty()) return std::nullopt;
+        it = atlas_cache_.emplace(key, std::move(decoded)).first;
+    }
+
+    const gt3r::Tex1::Image& src = it->second;
+    float u0 = sp.uv[0], u1 = sp.uv[0], v0 = sp.uv[1], v1 = sp.uv[1];
+    for (int i = 1; i < 4; ++i) {
+        u0 = std::min(u0, sp.uv[i * 2]);
+        u1 = std::max(u1, sp.uv[i * 2]);
+        v0 = std::min(v0, sp.uv[i * 2 + 1]);
+        v1 = std::max(v1, sp.uv[i * 2 + 1]);
+    }
+    const u32 x0 = u32(std::clamp<long>(std::lround(u0 * src.width), 0, long(src.width)));
+    const u32 x1 = u32(std::clamp<long>(std::lround(u1 * src.width), 0, long(src.width)));
+    const u32 y0 = u32(std::clamp<long>(std::lround(v0 * src.height), 0, long(src.height)));
+    const u32 y1 = u32(std::clamp<long>(std::lround(v1 * src.height), 0, long(src.height)));
+    if (x1 <= x0 || y1 <= y0) return std::nullopt;
+
+    gt3r::Tex1::Image out;
+    out.width = x1 - x0;
+    out.height = y1 - y0;
+    out.rgba.resize(size_t(out.width) * out.height);
+    for (u32 y = 0; y < out.height; ++y)
+        for (u32 x = 0; x < out.width; ++x) {
+            const u32 px = src.rgba[size_t(y0 + y) * src.width + (x0 + x)];
+            const u32 a = std::min<u32>(255u, ((px >> 24) * 255u + 64u) / 128u);
+            out.rgba[size_t(y) * out.width + x] = (px & 0x00FFFFFFu) | (a << 24);
+        }
+    return out;
+}
+
+std::optional<std::pair<float, float>> Gt3Bridge::car_picture_size(const std::string& gt4_label, bool logo) const {
+    std::lock_guard lock(mutex_);
+    if (!vfs_) return std::nullopt;
+    const auto sit = sources_.find(gt4_label);
+    if (sit == sources_.end()) return std::nullopt;
+    init_pictures_locked();
+    const auto& map = logo ? logos_ : thumbs_;
+    const auto it = map.find(sit->second.gt3_label);
+    if (it == map.end() || it->second.w <= 0 || it->second.h <= 0) return std::nullopt;
+    return std::pair{it->second.w, it->second.h};
+}
+
+std::optional<gt3r::Tex1::Image> Gt3Bridge::read_car_picture(const std::string& gt4_label, bool logo) const {
+    std::lock_guard lock(mutex_);
+    if (!vfs_) return std::nullopt;
+    const auto sit = sources_.find(gt4_label);
+    if (sit == sources_.end()) return std::nullopt;
+    init_pictures_locked();
+    const auto& map = logo ? logos_ : thumbs_;
+    const auto it = map.find(sit->second.gt3_label);
+    if (it == map.end()) return std::nullopt;
+    return crop_sprite_locked(it->second);
 }
 
 } // namespace gt4r

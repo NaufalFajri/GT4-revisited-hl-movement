@@ -297,11 +297,18 @@ private:
         const bool corners = colors.size() >= 4;
         const Rgba tint = colors.empty() ? Rgba{} : colors[0];
         const SDL_BlendMode blend = add ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND;
-        if (m_.identity() && !uv && !corners && at.w >= 0 && at.h >= 0) {
+        Rect draw_at = at;
+        if (!uv && img && img->width > 0 && img->height > 0 && at.w > 0 && at.h > 0 &&
+            path.find("piece/car_logo") != std::string::npos) {
+            const float w = at.h * float(img->width) / float(img->height);
+            draw_at.x += (at.w - w) * 0.5f;
+            draw_at.w = w;
+        }
+        if (m_.identity() && !uv && !corners && draw_at.w >= 0 && draw_at.h >= 0) {
             SDL_SetTextureColorMod(t, tint.r, tint.g, tint.b);
             SDL_SetTextureAlphaMod(t, u8(std::clamp(tint.a * opacity, 0.0f, 255.0f)));
             SDL_SetTextureBlendMode(t, blend);
-            const SDL_FRect dst = to_screen(at);
+            const SDL_FRect dst = to_screen(draw_at);
             SDL_RenderTexture(r_, t, nullptr, &dst);
             return;
         }
@@ -311,7 +318,7 @@ private:
             const std::array<float, 4> k = menu::corner_color(corners ? colors[i] : tint, opacity, corners);
             c[i] = {k[0], k[1], k[2], k[3]};
         }
-        quad(t, at, uv ? uv : whole, c, blend);
+        quad(t, draw_at, uv ? uv : whole, c, blend);
     }
     // A picture of the page's packs; a mod car's stands in by its body car's, a mod maker's is its own (mod_car_pictures.h).
     const gt3r::Tex1::Image* pack_image(const std::string& path) {

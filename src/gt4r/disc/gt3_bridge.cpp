@@ -2,6 +2,7 @@
 
 #include "base/config.h"
 #include "base/log.h"
+#include "formats/db/gt_db.h"
 #include "formats/gs_memory.h"
 #include "formats/menu/pmb.h"
 #include "gt4r/formats/db/car_parts.h"
@@ -153,12 +154,42 @@ std::string Gt3Bridge::open_slot(size_t slot, const std::string& path) {
     gt3r::race::CarColors colors;
     colors.load(*vfs);
 
+    std::map<u32, std::string> color_names;
+    if (const auto c = vfs->read("database/carcolor.db")) {
+        if (const auto sdb = vfs->read("database/carcolor.sdb")) {
+            try {
+                const gt3r::db::StringTable names = gt3r::db::StringTable::parse(*sdb);
+                const ByteSpan d(*c);
+                if (d.size() >= 0x14) {
+                    const u32 defs = gt3r::rd32(d, 0x10);
+                    if (defs + 4 <= d.size()) {
+                        const u32 n = gt3r::rd32(d, defs);
+                        auto name_at = [&](size_t o) {
+                            std::string nm = names.at(gt3r::rd32(d, o));
+                            while (!nm.empty() && nm.back() == '\0') nm.pop_back();
+                            return fold_utf8_latin(nm);
+                        };
+                        for (u32 i = 0; i < n && defs + 4 + 16 * size_t(i + 1) <= d.size(); ++i) {
+                            const size_t o = defs + 4 + 16 * size_t(i);
+                            std::string nm = name_at(o + 4);
+                            if (nm.empty()) nm = name_at(o + 8);
+                            if (!nm.empty()) color_names.emplace(gt3r::rd32(d, o), std::move(nm));
+                        }
+                    }
+                }
+            } catch (const std::exception& e) {
+                LOG_WARN("Disc bridge [%s]: carcolor.sdb: %s", slots_[slot].id.c_str(), e.what());
+            }
+        }
+    }
+
     std::lock_guard lock(mutex_);
     Slot& s = slots_[slot];
     s.disc = std::move(disc);
     s.vfs = std::move(vfs);
     s.db = std::move(db);
     s.colors = std::move(colors);
+    s.color_names = std::move(color_names);
     s.path = path;
     s.sources.clear();
     s.pictures_scanned = false;
@@ -176,6 +207,7 @@ void Gt3Bridge::close_slot(size_t slot) {
     s.vfs.reset();
     s.db = {};
     s.colors = {};
+    s.color_names.clear();
     s.path.clear();
     s.sources.clear();
     s.pictures_scanned = false;
@@ -347,6 +379,10 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
             if (body->front_tread_mm > 0) d.front_track_mm = body->front_tread_mm;
             if (body->rear_tread_mm > 0) d.rear_track_mm = body->rear_tread_mm;
             if (chassis->front_weight_pct > 0 && chassis->front_weight_pct < 100) d.front_weight_pct = chassis->front_weight_pct;
+            if (const ByteSpan* su = s.db.record(gt3r::data::TableId::Suspension, c.parts[19]); su && su->size() >= 0x56) {
+                const u16 rh = u16((*su)[0x54]) | (u16((*su)[0x55]) << 8);
+                if (rh > 0 && rh < 1000) d.ride_height_mm = rh;
+            }
 
             d.drive = drive;
             if (drive == 2 && dt->front_torque[2] > 0 && dt->front_torque[2] <= 100) d.front_torque_pct = dt->front_torque[2];
@@ -376,8 +412,11 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
             if (const std::vector<u32>* pids = s.colors.ids(body->model)) {
                 const size_t count = std::min<size_t>(pids->size(), 64);
                 for (size_t i = 0; i < count; ++i) {
-                    const u32 rgb = s.colors.rgb((*pids)[i]);
-                    d.paints.push_back({"", {u8(rgb & 0xFFu), u8((rgb >> 8) & 0xFFu), u8((rgb >> 16) & 0xFFu)}});
+                    const u32 pid = (*pids)[i];
+                    const u32 rgb = s.colors.rgb(pid);
+                    const auto nit = s.color_names.find(pid);
+                    const std::string cname = nit != s.color_names.end() ? nit->second : std::string();
+                    d.paints.push_back({cname, {u8(rgb & 0xFFu), u8((rgb >> 8) & 0xFFu), u8((rgb >> 16) & 0xFFu)}});
                 }
             }
             if (d.paints.empty()) d.paints.push_back({"", {200, 200, 200}});
@@ -495,7 +534,7 @@ void Gt3Bridge::init_pictures_locked(const Slot& s) const {
             if (label.empty()) return;
             if (is_arcade || is_concept) {
                 if (e.w > 0 && e.w <= 140.0f && e.h > 0 && e.h <= 90.0f) s.thumbs.try_emplace(label, sp);
-                else if (e.w > 140.0f) s.logos.try_emplace(label, sp);
+                else if (e.w > 140.0f || e.h > 90.0f) s.logos.try_emplace(label, sp);
             } else if (is_gtmode) {
                 s.logos.try_emplace(label, sp);
             }

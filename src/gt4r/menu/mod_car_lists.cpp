@@ -146,7 +146,14 @@ std::optional<std::pair<float, float>> mod_picture_size(Runtime& rt, const std::
                 const std::string label(file);
                 if (gt3->find(label)) {
                     if (folder == "car_mini" || folder == "car_pict") return gt3->car_picture_size(label, false);
-                    if (folder == "car_logo" || folder == "car_logo2") return gt3->car_picture_size(label, true);
+                    if (folder == "car_logo" || folder == "car_logo2") {
+                        auto sz = gt3->car_picture_size(label, true);
+                        if (sz && sz->second > 72.0f) {
+                            sz->first *= 72.0f / sz->second;
+                            sz->second = 72.0f;
+                        }
+                        return sz;
+                    }
                     return std::nullopt;
                 }
             }

@@ -87,6 +87,7 @@ private:
         std::shared_ptr<gt3r::Vfs> vfs;
         gt3r::data::CarDatabase db;
         gt3r::race::CarColors colors;
+        std::map<u32, std::string> color_names;
         std::map<std::string, Gt3CarSource> sources;
         mutable bool pictures_scanned = false;
         mutable std::map<std::string, PmbSprite> thumbs, logos;

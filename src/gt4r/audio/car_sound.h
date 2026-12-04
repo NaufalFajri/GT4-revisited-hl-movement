@@ -190,6 +190,7 @@ public:
     bool load(const CarSoundFiles& files);
     // Banks already read, taken from here and added to it (a race's cars').
     void share_banks(std::shared_ptr<EngineBanks> banks) { banks_ = std::move(banks); }
+    void set_fallback_vfs(gt3r::Vfs* vfs) { fallback_vfs_ = vfs; }
     bool loaded() const { return engine_.loaded() || exhaust_.loaded(); }
     const CarSoundFiles& files() const { return files_; }
 
@@ -249,6 +250,7 @@ private:
     void feed(LayerPlayer& player, float rpm, float level, const Placement& at, float doppler);
 
     gt3r::Vfs& vfs_;
+    gt3r::Vfs* fallback_vfs_ = nullptr;
     gt3r::VoiceMixer& mixer_;
     SoundDriver* effects_;
     std::shared_ptr<SoundLibrary> library_;

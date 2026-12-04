@@ -147,15 +147,21 @@ MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::stri
         // built on a worker so that the menus go on moving while a car loads.
         if (model == models_.end()) throw FormatError("no such car in the database");
         const std::string path = "car/menu/" + model->second;
-        std::optional<Bytes> file = app_.vfs()->read(path);
+        std::optional<Bytes> file;
+        std::optional<Bytes> pat;
+        if (app_.gt3_bridge() && app_.gt3_bridge()->find(code)) {
+            file = app_.gt3_bridge()->read_car_model(code, true, false);
+        } else {
+            file = app_.vfs()->read(path);
+            pat = app_.vfs()->read(path + ".pat");
+        }
         if (!file || !(car::CarFile::is_car(*file) || race::CarVisual::is_gt3_car(*file))) throw FormatError("no showroom model " + path); // (Prologue's: Gran Turismo 3's car files)
-        std::optional<Bytes> pat = app_.vfs()->read(path + ".pat");
         c->spec = race::read_car_spec(*db, code);
         const std::vector<u32> paints = race::car_paints(*db, code);
         race::CarVisual::Options o;
         o.reflection_by_draw = true;
         const u32 pick = u32(std::max(color, 0));
-        o.paint = paints.empty() ? pick : paints[pick % paints.size()];
+        o.paint = race::CarVisual::is_gt3_car(*file) ? pick : (paints.empty() ? pick : paints[pick % paints.size()]);
         if (car::CarFile::is_car(*file))
             if (std::optional<race::ModCarBody> b = race::mod_car_body(*db, code, true, 0, int(pick))) // (a mod car's body: mod_car_body.h)
                 o.mod_body = std::make_shared<const race::ModCarBody>(std::move(*b));

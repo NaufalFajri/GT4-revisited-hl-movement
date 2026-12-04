@@ -85,6 +85,7 @@ struct CourseEntry {
 
 // The database of a disc: its tables, labels and string pools, read as they are asked for.
 class ModCars;
+struct ModCarDef;
 class ModMakers;
 // A mod car's or maker's picture: the disc's picture standing in (its size; else none), the mod's own file (a host path).
 struct ModPicture {
@@ -142,6 +143,9 @@ public:
     // The mods' cars whose files the reader no longer lists (a mod switched off or removed while the game runs) taken out of
     // every table and label list read and to come; the labels taken out.
     std::vector<std::string> remove_mod_cars();
+    // Extra cars added programmatically (e.g. GT3 bridge cars) and removed by file prefix ("gt3://").
+    std::vector<std::string> add_extra_cars(std::vector<ModCarDef> defs);
+    std::vector<std::string> remove_cars_with_prefix(std::string_view file_prefix);
     // The parts that fit a car (specdb/<set>/CARS/<the car's code, 16 hex digits>), a mod car's included; none when it has none.
     std::optional<Bytes> car_file(u64 code);
     // A race's pool of opponents (specdb/<set>/RACES/<35, the RACE row>), with the mod cars that join it; none without one.

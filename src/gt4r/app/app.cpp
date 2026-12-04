@@ -74,6 +74,10 @@ void SDLCALL on_dialog(void* user, const char* const* files, int) {
     if (files && files[0]) static_cast<App*>(user)->request_disc(files[0]);
 }
 
+void SDLCALL on_gt3_dialog(void* user, const char* const* files, int) {
+    if (files && files[0]) static_cast<App*>(user)->request_gt3_disc(files[0]);
+}
+
 // The process's resident memory in bytes (0 where it is not read).
 size_t resident_bytes() {
 #if defined(__APPLE__)
@@ -317,10 +321,12 @@ bool App::init(int argc, char** argv) {
     dialog_mutex_ = SDL_CreateMutex();
 
     std::string disc_path;
+    std::string gt3_disc_path;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool has_value = i + 1 < argc;
         if (a == "--browse" && has_value) browse_ = argv[++i];
+        else if (a == "--gt3-disc" && has_value) gt3_disc_path = argv[++i];
         else if (a == "--shot" && has_value) shot_path_ = argv[++i];
         else if (a == "--screen" && has_value) start_ = argv[++i];
         else if (a == "--shot-frame" && has_value) shot_frame_ = std::atoi(argv[++i]);
@@ -352,6 +358,8 @@ bool App::init(int argc, char** argv) {
     if (recorder_) apply_sound(); // (no music in a recording)
     if (disc_path.empty()) disc_path = config_.get("game", "disc").value_or("");
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
+    if (gt3_disc_path.empty()) gt3_disc_path = config_.get("gt3", "disc").value_or("");
+    if (!gt3_disc_path.empty()) gt3_error_ = open_gt3_disc(gt3_disc_path);
     if (disc_) {
         push(make_hub_screen());
         if (!sweep_.empty()) push(make_sweep_screen(sweep_, sweep_out_.empty() ? std::string("sweep") : sweep_out_));
@@ -453,6 +461,7 @@ db::SpecDb* App::db() {
                 } catch (const std::exception& e) {
                     LOG_WARN("Car makers: %s", e.what());
                 }
+            if (gt3_bridge_) sync_gt3_bridge();
         } catch (const std::exception& e) {
             LOG_WARN("Car database: %s", e.what());
         }
@@ -483,6 +492,50 @@ void App::request_disc(std::string path) {
     SDL_LockMutex(dialog_mutex_);
     dialog_result_ = std::move(path);
     SDL_UnlockMutex(dialog_mutex_);
+}
+
+std::string App::open_gt3_disc(const std::string& path) {
+    auto bridge = std::make_unique<Gt3Bridge>();
+    if (const std::string err = bridge->open(path); !err.empty()) {
+        LOG_WARN("Could not open GT3 disc %s: %s", path.c_str(), err.c_str());
+        return err;
+    }
+    gt3_bridge_ = std::move(bridge);
+    gt3_error_.clear();
+    config_.set("gt3", "disc", path);
+    save_config();
+    if (db_) sync_gt3_bridge();
+    return {};
+}
+
+void App::close_gt3_disc() {
+    gt3_bridge_.reset();
+    gt3_error_.clear();
+    config_.set("gt3", "disc", "");
+    save_config();
+    if (db_) {
+        db_->remove_cars_with_prefix("gt3://");
+        ++mods_generation_;
+    }
+}
+
+void App::show_open_gt3_dialog() {
+    SDL_ShowOpenFileDialog(on_gt3_dialog, this, window_, kDiscFilters, SDL_arraysize(kDiscFilters), nullptr, false);
+}
+
+void App::request_gt3_disc(std::string path) {
+    SDL_LockMutex(dialog_mutex_);
+    gt3_dialog_result_ = std::move(path);
+    SDL_UnlockMutex(dialog_mutex_);
+}
+
+void App::sync_gt3_bridge() {
+    if (!db_ || !gt3_bridge_ || db_->prologue()) return;
+    db_->remove_cars_with_prefix("gt3://");
+    std::vector<db::ModCarDef> defs = gt3_bridge_->build_mod_cars(*db_, db_->makers());
+    const std::vector<std::string> added = db_->add_extra_cars(std::move(defs));
+    LOG_INFO("GT3 bridge: added %zu cars from %s", added.size(), gt3_bridge_->path().c_str());
+    ++mods_generation_;
 }
 
 void App::apply_screen_changes() {
@@ -655,11 +708,13 @@ SDL_AppResult App::iterate() {
     // A frame that came long after the last one ended: the time went outside the frame's work.
     if (end_ticks_ && double(now - end_ticks_) / 1e6 > 250) LOG_WARN("Frame %d: %.0f ms between frames", frame_, double(now - end_ticks_) / 1e6);
 
-    std::string chosen, mod;
+    std::string chosen, gt3_chosen, mod;
     SDL_LockMutex(dialog_mutex_);
     chosen.swap(dialog_result_);
+    gt3_chosen.swap(gt3_dialog_result_);
     mod.swap(dropped_mod_);
     SDL_UnlockMutex(dialog_mutex_);
+    if (!gt3_chosen.empty()) gt3_error_ = open_gt3_disc(gt3_chosen);
     if (!mod.empty() && disc_) push(make_settings_screen(*this, kModsPage, mod)); // a .zip dropped: the Mods page installs it
     if (!chosen.empty()) {
         last_error_ = open_disc(chosen);

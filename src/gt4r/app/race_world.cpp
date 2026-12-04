@@ -232,13 +232,17 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
             jobs.push_back(std::make_unique<CarJob>());
             CarJob& job = *jobs.back();
             job.key = key, job.label = entry->label, job.spec = spec;
-            job.file = app.vfs()->read(folder + entry->model);
-            job.pat = app.vfs()->read(folder + entry->model + ".pat");
+            if (app.gt3_bridge() && app.gt3_bridge()->find(entry->label)) {
+                job.file = app.gt3_bridge()->read_car_model(entry->label, showroom, night_);
+            } else {
+                job.file = app.vfs()->read(folder + entry->model);
+                job.pat = app.vfs()->read(folder + entry->model + ".pat");
+            }
             const std::optional<Bytes>& file = job.file;
             if (!file || (!car::CarFile::is_car(*file) && !race::CarVisual::is_gt3_car(*file))) throw FormatError("This car has no race model on the disc (" + entry->model + ").");
             const std::vector<u32> paints = race::car_paints(*app.db(), entry->label);
             race::CarVisual::Options& o = job.options;
-            o.paint = paints.empty() ? e.paint : paints[e.paint % paints.size()];
+            o.paint = race::CarVisual::is_gt3_car(*file) ? u32(e.paint) : (paints.empty() ? e.paint : paints[e.paint % paints.size()]);
             o.lamp_level = lamp_level;
             if (car::CarFile::is_car(*file)) o.reflection_c0 = reflection_c0, o.reflection_c1 = reflection_c1, o.mod_body = mod_body;
             if (!wing.empty()) job.wing = app.vfs()->read("wing/lod/" + wing);
@@ -261,6 +265,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
             o.driver = setup.drivers;
             if (race::CarVisual::is_gt3_car(*file)) {
                 if (!brake_parts) brake_parts = app.vfs()->read("race/brake.bin");
+                if (!brake_parts && app.gt3_bridge()) brake_parts = app.gt3_bridge()->read_brake_parts();
                 if (brake_parts) o.brake_parts = *brake_parts;
             }
             if (setup.drivers && car::CarFile::is_car(*file) && !car::CarFile::parse(*file).driver) try {
@@ -378,6 +383,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
         } catch (const std::exception&) { // (the sound's tables stay flat)
         }
         m.sound = std::make_unique<audio::RaceSound>(vfs, engine.voices(), sound->driver(), sound->library_ptr(), audio::RaceSoundTables::from_program(program ? ByteSpan(program->program) : ByteSpan{}), music);
+        if (app.gt3_bridge()) m.sound->set_fallback_vfs(app.gt3_bridge()->vfs());
         for (const WorldEntry& e : setup.entries)
             if (!m.sound->add_car(*app.db(), e.label, e.equipment ? &*e.equipment : nullptr)) LOG_WARN("Drive: no engine sound for %s", e.label.c_str());
         m.sound->set_course(course_->section(course::kSlotSound), std::make_shared<const course::Runway>(course_->road()));

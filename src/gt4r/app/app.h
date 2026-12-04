@@ -14,6 +14,7 @@
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/your_music.h"
 #include "gt4r/disc/disc.h"
+#include "gt4r/disc/gt3_bridge.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/settings/run_mode.h"
 #include "gt4r/settings/video.h"
@@ -106,6 +107,15 @@ public:
     void show_open_dialog();
     // A disc to open on the next frame (the dialog's answer, a dropped file).
     void request_disc(std::string path);
+
+    // Optional Gran Turismo 3 disc for bridging GT3 cars into GT4 at runtime.
+    std::string open_gt3_disc(const std::string& path);
+    void close_gt3_disc();
+    void show_open_gt3_dialog();
+    void request_gt3_disc(std::string path);
+    Gt3Bridge* gt3_bridge() { return gt3_bridge_.get(); }
+    const Gt3Bridge* gt3_bridge() const { return gt3_bridge_.get(); }
+    const std::string& gt3_error() const { return gt3_error_; }
     // The discs opened before ([game] recent1.., the latest first), what each was then, and one taken off the list.
     std::vector<std::string> recent_discs() const;
     std::optional<gt3r::platform::DiscRecord> disc_record(const std::string& path) const;
@@ -338,6 +348,10 @@ private:
     std::unique_ptr<gt3r::InputManager> input_;
     std::unique_ptr<gt3r::AudioEngine> audio_;
     std::unique_ptr<Disc> disc_;
+    std::unique_ptr<Gt3Bridge> gt3_bridge_;
+    std::string gt3_error_;
+    std::string gt3_dialog_result_;
+    void sync_gt3_bridge();
     std::unique_ptr<gt3r::Vfs> vfs_;
     std::unique_ptr<db::SpecDb> db_;
     std::unique_ptr<audio::AppSound> sound_; // (after audio_ and vfs_: gone before them)

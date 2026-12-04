@@ -339,6 +339,52 @@ std::vector<std::string> SpecDb::remove_mod_cars() {
     return r.cars;
 }
 
+std::vector<std::string> SpecDb::add_extra_cars(std::vector<ModCarDef> defs) {
+    prepare_mods();
+    if (prologue_ || !mods_ || defs.empty()) return {};
+    ModCars more;
+    mods_state_ = 1;
+    try {
+        more = ModCars::build_more(*this, std::move(defs), makers_, *mods_);
+    } catch (const std::exception& e) {
+        LOG_WARN("Extra cars: %s", e.what());
+        more = ModCars();
+    }
+    for (const ModCarStatus& s : more.statuses())
+        if (!s.loaded()) LOG_WARN("Extra car %s (%s): %s", s.label.c_str(), s.mod.c_str(), s.error.c_str());
+    for (auto& [name, t] : tables_)
+        if (t) more.extend(name, *t);
+    for (auto& [name, l] : labels_)
+        if (l) more.extend(name, *l);
+    for (auto& [name, st] : strings_)
+        if (st) more.extend(name, *st);
+    std::vector<std::string> added = more.labels();
+    mods_->merge(std::move(more));
+    mods_state_ = 2;
+    return added;
+}
+
+std::vector<std::string> SpecDb::remove_cars_with_prefix(std::string_view file_prefix) {
+    prepare_mods();
+    if (prologue_ || !mods_) return {};
+    std::set<std::string> gone;
+    for (const ModCarStatus& s : mods_->statuses())
+        if (s.file.rfind(file_prefix, 0) == 0) gone.insert(s.file);
+    if (gone.empty()) return {};
+    const ModCars::Removed r = mods_->remove(gone);
+    for (auto& [name, t] : tables_) {
+        if (!t) continue;
+        std::set<u32> ids;
+        for (const std::string& k : {name, std::string(name.rfind("VARIATION", 0) == 0 ? "VARIATION" : "")})
+            if (const auto it = r.ids.find(k); it != r.ids.end()) ids.insert(it->second.begin(), it->second.end());
+        if (!ids.empty()) t->remove_rows(ids);
+    }
+    for (auto& [name, l] : labels_)
+        if (const auto gone_labels = r.labels.find(name); l && gone_labels != r.labels.end())
+            std::erase_if(l->entries, [&](const std::pair<std::string, u32>& e) { return gone_labels->second.count(e.first) > 0; });
+    return r.cars;
+}
+
 std::optional<Bytes> SpecDb::mod_car_file(u64 code) const { return mods_ ? mods_->car_file(code) : std::nullopt; }
 
 std::optional<Bytes> SpecDb::car_file(u64 code) {

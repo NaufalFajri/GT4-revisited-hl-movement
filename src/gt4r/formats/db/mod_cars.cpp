@@ -1215,6 +1215,9 @@ ModCars ModCars::build(SpecDb& db, std::string_view list, const std::map<int, st
 ModCars ModCars::build_more(SpecDb& db, std::string_view list, const std::map<int, std::string>& makers, const ModCars& before) {
     return build_list(db, list, makers, &before);
 }
+ModCars ModCars::build_more(SpecDb& db, std::vector<ModCarDef> defs, const std::map<int, std::string>& makers, const ModCars& before) {
+    return build_defs(db, std::move(defs), makers, &before);
+}
 
 ModCars ModCars::build(SpecDb& db, std::vector<ModCarDef> defs, const std::map<int, std::string>& makers) { return build_defs(db, std::move(defs), makers, nullptr); }
 

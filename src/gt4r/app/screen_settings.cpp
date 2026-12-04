@@ -545,6 +545,19 @@ private:
             rows_.info("The last one could not be opened", "").bad = true;
             for (const std::string& line : Ui::wrap(app.last_error(), 560)) rows_.info(line, "");
         }
+        rows_.heading("Gran Turismo 3 bridge");
+        if (const Gt3Bridge* gt3 = app.gt3_bridge()) {
+            const gt3r::DiscInfo& gi = gt3->info();
+            const std::string count = gt3->car_count() ? " (" + std::to_string(gt3->car_count()) + " bridged)" : "";
+            rows_.info("GT3 disc", gi.description + count);
+        }
+        PageRow& gt3_row = rows_.action("GT3 disc image", app.gt3_bridge() ? gt3r::platform::disc_file_name(app.gt3_bridge()->path()) : std::string("none"),
+                                        "choose .iso or .chd", [a] { a->show_open_gt3_dialog(); });
+        if (app.gt3_bridge()) gt3_row.other = [a] { a->close_gt3_disc(); }, gt3_row.other_hint = "clear";
+        if (!app.gt3_error().empty()) {
+            rows_.info("GT3 disc could not be opened", "").bad = true;
+            for (const std::string& line : Ui::wrap(app.gt3_error(), 560)) rows_.info(line, "");
+        }
         if (!discs_.empty()) rows_.heading("Discs opened before");
         for (const Known& k : discs_) {
             const bool open = !current.empty() && gt3r::platform::same_disc_path(k.path, current);

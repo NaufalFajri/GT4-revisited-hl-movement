@@ -73,6 +73,7 @@ struct ModCarDef {
     std::string model_file, model_menu, model_race;
     std::array<std::string, 3> model_time; // day, eve, night
     std::string wheel;
+    std::string gt3_model;
     float model_lower_mm = 0;
     std::vector<std::pair<std::string, std::array<u8, 3>>> paints; // [paints] name = #RRGGBB, in order (a body of its own)
     // The mod's folder (the one cars/ is in), with its slash: the files the car names are under it.
@@ -127,6 +128,7 @@ public:
     // The cars of `list` that `before` has not read (files it has no status for, labels it has not loaded), made on a database
     // `before` extends already: its rows' ids are kept clear of, and merge() then adds them to it.
     static ModCars build_more(SpecDb& db, std::string_view list, const std::map<int, std::string>& makers, const ModCars& before);
+    static ModCars build_more(SpecDb& db, std::vector<ModCarDef> defs, const std::map<int, std::string>& makers, const ModCars& before);
     // `more` (build_more's, on this one) added: its cars, rows, labels and strings after these.
     void merge(ModCars&& more);
     // The cars of these files taken out (a mod removed while the game runs), and the files' statuses: their definitions, rows, labels, paints, parts' and

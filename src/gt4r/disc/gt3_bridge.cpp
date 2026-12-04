@@ -3,6 +3,7 @@
 #include "base/config.h"
 #include "base/log.h"
 #include "gt4r/formats/db/car_parts.h"
+#include "gt4r/formats/db/mod_makers.h"
 #include "gt4r/formats/db/specdb.h"
 
 #include <algorithm>
@@ -94,6 +95,7 @@ std::string Gt3Bridge::open(const std::string& path) {
 }
 
 std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const std::map<int, std::string>& makers) {
+    std::lock_guard lock(mutex_);
     std::vector<db::ModCarDef> defs;
     sources_.clear();
     if (!vfs_) return defs;
@@ -123,7 +125,27 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
     }
 
     std::map<std::string, std::string> gt4_makers;
+    for (const auto& [_, name] : gt4_db.tuners()) gt4_makers[gt3r::to_lower(name)] = name;
     for (const auto& [_, name] : makers) gt4_makers[gt3r::to_lower(name)] = name;
+
+    // Register any GT3-only brands (such as NOMAD, Lamborghini, etc.) via ModMakers
+    // so they appear under their own brand instead of falling back to the donor's maker.
+    std::vector<db::ModMakerDef> extra_makers;
+    std::set<std::string> seen_extra_makers;
+    for (const gt3r::data::Car& c : db_.cars()) {
+        if (c.maker.empty()) continue;
+        if (!match_maker(c.maker, gt4_makers).empty()) continue;
+        const std::string key = db::maker_match_key(c.maker);
+        if (key.empty() || !seen_extra_makers.insert(key).second) continue;
+        db::ModMakerDef mm;
+        mm.key = key;
+        mm.name = c.maker;
+        mm.country = "JP";
+        mm.mod = "gt3";
+        mm.file = "gt3://" + key;
+        extra_makers.push_back(std::move(mm));
+    }
+    if (!extra_makers.empty()) gt4_db.add_extra_makers(std::move(extra_makers));
 
     std::set<std::string> used_labels;
     for (const db::CarEntry& c : gt4_db.cars()) used_labels.insert(c.label);
@@ -155,6 +177,7 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
         d.name = !c.latin_name.empty() ? c.latin_name : c.name;
         if (d.name.empty()) d.name = c.label;
         d.maker = match_maker(c.maker, gt4_makers);
+        if (d.maker.empty() && !c.maker.empty()) d.maker = c.maker;
         const u8 drive = dt->drive_type < 5 ? dt->drive_type : 0;
         d.donor = !donors[drive].empty() ? donors[drive] : fallback_donor;
         d.gt3_model = body->model;
@@ -217,13 +240,16 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
 }
 
 const Gt3CarSource* Gt3Bridge::find(const std::string& gt4_label) const {
+    std::lock_guard lock(mutex_);
     const auto it = sources_.find(gt4_label);
     return it != sources_.end() ? &it->second : nullptr;
 }
 
 std::optional<Bytes> Gt3Bridge::read_car_model(const std::string& gt4_label, bool menu, bool night) const {
+    std::lock_guard lock(mutex_);
     if (!vfs_) return std::nullopt;
-    const Gt3CarSource* src = find(gt4_label);
+    const auto it = sources_.find(gt4_label);
+    const Gt3CarSource* src = it != sources_.end() ? &it->second : nullptr;
     if (!src) return std::nullopt;
     if (menu) {
         if (std::optional<Bytes> b = vfs_->read("menu/cars/" + src->gt3_model)) return b;
@@ -236,6 +262,7 @@ std::optional<Bytes> Gt3Bridge::read_car_model(const std::string& gt4_label, boo
 }
 
 std::optional<Bytes> Gt3Bridge::read_brake_parts() const {
+    std::lock_guard lock(mutex_);
     return vfs_ ? vfs_->read("race/brake.bin") : std::nullopt;
 }
 

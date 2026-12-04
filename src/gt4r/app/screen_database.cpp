@@ -84,6 +84,7 @@ public:
     explicit DatabaseScreen(App& app) {
         // The database is read on a worker (Gran Turismo mode's scripts start behind it): the page says so meanwhile.
         menu::RuntimeConfig config;
+        config.gt3_bridge = app.gt3_bridge();
         gt3r::Vfs* vfs = app.vfs();
         config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
         if (Disc* disc = app.disc()) {

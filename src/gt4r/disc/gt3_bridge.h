@@ -11,6 +11,7 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -60,6 +61,7 @@ private:
     std::shared_ptr<gt3r::Vfs> vfs_;
     gt3r::data::CarDatabase db_;
     gt3r::race::CarColors colors_;
+    mutable std::mutex mutex_;
     std::map<std::string, Gt3CarSource> sources_;
 };
 

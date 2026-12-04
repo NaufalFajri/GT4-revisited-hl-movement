@@ -864,13 +864,42 @@ bool ModCarBuilder::add(const ModCarDef& d, ModCarStatus& st) {
             int most = 0;
             for (const auto& [b, n] : brands)
                 if (n > most) brand = b, most = n;
+            if (most == 0) {
+                for (const auto& [tn, tname] : db.tuners()) {
+                    std::string thave = to_lower(tname);
+                    thave.erase(std::remove_if(thave.begin(), thave.end(), [](char c) { return c == ' ' || c == '-' || c == '_' || c == '.'; }), thave.end());
+                    if (thave == want) {
+                        brand = u32(tn);
+                        break;
+                    }
+                }
+            }
             put8(car, 0x10, brand);
         } else if (const ModMakerDef* mm = db.mod_makers().named(d.maker)) {
             // A mod's maker (mod_makers.h): its own numbers and country.
             put8(car, 0x0F, u32(mm->maker)), put8(car, 0x10, u32(mm->tuner));
             if (mm->country_number >= 0) put8(car, 0x0E, u32(mm->country_number));
-        } else if (!makers.empty()) {
-            st.warnings.push_back("[car] maker '" + d.maker + "' is not a maker of this game: the donor's is kept");
+        } else {
+            // A tuner-only brand in the disc's tuners list (e.g. TRD, Spoon, Nismo): set +0x10 and infer +0x0F/+0x0E from a disc car of that tuner.
+            std::optional<int> tuner_num;
+            for (const auto& [tn, tname] : db.tuners()) {
+                std::string thave = to_lower(tname);
+                thave.erase(std::remove_if(thave.begin(), thave.end(), [](char c) { return c == ' ' || c == '-' || c == '_' || c == '.'; }), thave.end());
+                if (thave == want) {
+                    tuner_num = tn;
+                    break;
+                }
+            }
+            if (tuner_num) {
+                put8(car, 0x10, u32(*tuner_num));
+                for (size_t i = 0; i < cars->size(); ++i)
+                    if (const ByteSpan r = cars->row_at(i); r.size() >= 0x18 && r[0x10] == u32(*tuner_num)) {
+                        put8(car, 0x0E, r[0x0E]), put8(car, 0x0F, r[0x0F]);
+                        break;
+                    }
+            } else if (!makers.empty()) {
+                st.warnings.push_back("[car] maker '" + d.maker + "' is not a maker of this game: the donor's is kept");
+            }
         }
     }
     out.rows_["GENERIC_CAR"].emplace_back(car_id, std::move(car));

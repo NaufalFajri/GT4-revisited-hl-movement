@@ -126,6 +126,7 @@ public:
     // maker; set them before anything is read.
     void set_makers(std::map<int, std::string> makers) { makers_ = std::move(makers); }
     const std::map<int, std::string>& makers() const { return makers_; }
+    const std::map<int, std::string>& tuners() const { return tuners_; }
     // The program's tuners and countries (menu::ProgramTables) beside its makers: what the mods' makers are numbered after.
     void set_names(std::map<int, std::string> makers, std::map<int, std::string> tuners, std::map<int, std::string> countries) {
         makers_ = std::move(makers), tuners_ = std::move(tuners), countries_ = std::move(countries);
@@ -133,6 +134,7 @@ public:
     // The mods' makers (mod_makers.h) of the files the reader lists, numbered after the program's lists (read once; a mod
     // installed since adds its makers when add_mod_cars() runs).
     const ModMakers& mod_makers();
+    void add_extra_makers(std::vector<struct ModMakerDef> defs);
     // A mod car's or a mod maker's picture the menus ask for by its path (ModCars::picture, ModMakers::picture).
     std::optional<ModPicture> mod_picture(std::string_view path);
     const ModCars& mod_cars();

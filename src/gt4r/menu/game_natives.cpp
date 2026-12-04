@@ -5,6 +5,7 @@
 // values behind them are the runtime's GameState and the disc's car database.
 // docs/formats/menu.md ("The game's state") says what each answers and why.
 
+#include "gt4r/disc/gt3_bridge.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/image_pack.h"
@@ -193,6 +194,8 @@ db::SpecDb* Database::get(const RuntimeConfig& config) {
         language = want;
         db = std::make_unique<db::SpecDb>(rt->reader(), [list](const std::string& dir) { return list(!dir.empty() && dir.back() == '/' ? dir : dir + "/"); }, language);
         db->set_names(names.makers, names.tuners, names.countries); // (a mod car's maker by its name; the mods' makers numbered after them)
+        if (config.gt3_bridge && !db->prologue())
+            db->add_extra_cars(config.gt3_bridge->build_mod_cars(*db, db->makers()));
         use_mod_makers(*this);
         cars = db->cars();
         for (size_t i = 0; i < cars.size(); ++i) by_label[cars[i].label] = i;

@@ -47,6 +47,8 @@ public:
     // maker (its cars name it already). `before`: makers kept as they are (their numbers too); only new files are read.
     static ModMakers read(std::string_view list, const std::map<int, std::string>& makers, const std::map<int, std::string>& tuners,
                           const std::map<int, std::string>& countries, const ModMakers* before = nullptr);
+    void add_defs(std::vector<ModMakerDef> defs, const std::map<int, std::string>& makers, const std::map<int, std::string>& tuners,
+                  const std::map<int, std::string>& countries);
 
     const std::vector<ModMakerDef>& makers() const { return makers_; }
     const std::vector<Status>& statuses() const { return statuses_; }

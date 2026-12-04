@@ -33,6 +33,7 @@ CarCatalog::~CarCatalog() = default;
 
 menu::RuntimeConfig menus_config(App& app, const std::string& project) {
     menu::RuntimeConfig config;
+    config.gt3_bridge = app.gt3_bridge();
     gt3r::Vfs* vfs = app.vfs();
     config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
     if (Disc* disc = app.disc()) {

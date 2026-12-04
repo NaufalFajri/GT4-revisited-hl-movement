@@ -20,6 +20,10 @@
 #include <utility>
 #include <vector>
 
+namespace gt4r {
+class Gt3Bridge;
+}
+
 namespace gt4r::menu {
 
 class Runtime;
@@ -153,6 +157,7 @@ struct RuntimeConfig {
     std::string new_card;        // the folder of a new game to make instead of the current one's (save/save_library.h)
     std::string gt3r_dir;        // GT3 Revisited's data folder, where the Status page's transfer looks for its saves ("": none; earlier_saves.h)
     bool choose_earlier_save = false; // the app offers the transfer's choice of a save (earlier_saves.h); else the first found is taken
+    Gt3Bridge* gt3_bridge = nullptr;
 };
 
 class Runtime {

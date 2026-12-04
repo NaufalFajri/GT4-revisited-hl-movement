@@ -242,6 +242,12 @@ const ModMakers& SpecDb::mod_makers() {
     return *makers_of_mods_;
 }
 
+void SpecDb::add_extra_makers(std::vector<ModMakerDef> defs) {
+    read_mod_makers(false);
+    if (prologue_ || !makers_of_mods_ || defs.empty()) return;
+    makers_of_mods_->add_defs(std::move(defs), makers_, tuners_, countries_);
+}
+
 std::optional<ModPicture> SpecDb::mod_picture(std::string_view path) {
     if (const std::optional<ModCars::Picture> p = mod_cars().picture(path)) return ModPicture{p->disc, p->png};
     if (const std::optional<ModCars::Picture> p = mod_makers().picture(path)) return ModPicture{p->disc, p->png};

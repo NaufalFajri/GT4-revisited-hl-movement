@@ -140,6 +140,25 @@ ModMakers ModMakers::read(std::string_view list, const std::map<int, std::string
     return out;
 }
 
+void ModMakers::add_defs(std::vector<ModMakerDef> defs, const std::map<int, std::string>& makers, const std::map<int, std::string>& tuners,
+                         const std::map<int, std::string>& countries) {
+    for (ModMakerDef& m : defs) {
+        if (m.key.empty() || m.name.empty()) continue;
+        if (by_key(m.key) || named(m.name)) continue;
+        const auto taken = [&](const std::map<int, std::string>& l) {
+            return std::any_of(l.begin(), l.end(), [&](const auto& e) { return maker_match_key(e.second) == maker_match_key(m.key); });
+        };
+        if (taken(makers) || taken(tuners)) continue;
+        for (const auto& [n, code] : countries)
+            if (code == m.country) m.country_number = n;
+        if (m.country_number < 0 && !countries.empty()) m.country_number = countries.begin()->first;
+        m.maker = next_free(makers, makers_, &ModMakerDef::maker);
+        m.tuner = next_free(tuners, makers_, &ModMakerDef::tuner);
+        if (m.maker < 0 || m.tuner < 0) continue;
+        makers_.push_back(std::move(m));
+    }
+}
+
 const ModMakerDef* ModMakers::named(std::string_view name) const {
     const std::string want = maker_match_key(name);
     if (want.empty()) return nullptr;

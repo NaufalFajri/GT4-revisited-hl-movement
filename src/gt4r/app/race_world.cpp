@@ -383,7 +383,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
         } catch (const std::exception&) { // (the sound's tables stay flat)
         }
         m.sound = std::make_unique<audio::RaceSound>(vfs, engine.voices(), sound->driver(), sound->library_ptr(), audio::RaceSoundTables::from_program(program ? ByteSpan(program->program) : ByteSpan{}), music);
-        if (app.gt3_bridge()) m.sound->set_fallback_vfs(app.gt3_bridge()->vfs());
+        if (app.gt3_bridge()) m.sound->set_fallback_vfs(app.gt3_bridge()->fallback_vfs_list());
         for (const WorldEntry& e : setup.entries)
             if (!m.sound->add_car(*app.db(), e.label, e.equipment ? &*e.equipment : nullptr)) LOG_WARN("Drive: no engine sound for %s", e.label.c_str());
         m.sound->set_course(course_->section(course::kSlotSound), std::make_shared<const course::Runway>(course_->road()));

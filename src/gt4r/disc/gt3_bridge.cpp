@@ -10,14 +10,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <set>
 
 namespace gt4r {
 
 namespace {
 
-std::string sanitize_label(const std::string& gt3_label, const std::set<std::string>& used) {
-    std::string base = "gt3_";
+std::string sanitize_label(const std::string& prefix, const std::string& gt3_label, const std::set<std::string>& used) {
+    std::string base = prefix;
     for (char c : gt3_label) {
         if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
         if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') base.push_back(c);
@@ -133,39 +134,124 @@ std::optional<db::ModCarDef::TireSize> read_gt3_tire_size(const gt3r::data::CarD
 
 } // namespace
 
-std::string Gt3Bridge::open(const std::string& path) {
-    if (path.empty()) return "No GT3 disc image path.";
+std::string Gt3Bridge::open_slot(size_t slot, const std::string& path) {
+    if (slot >= kSlotCount) return "Invalid bridge slot.";
+    if (path.empty()) return "No disc image path.";
+
+    std::unique_ptr<gt3r::Disc> disc;
     try {
-        disc_ = gt3r::Disc::open(path);
+        disc = gt3r::Disc::open(path);
     } catch (const std::exception& e) {
-        disc_.reset();
         return e.what();
     }
-    vfs_ = std::make_shared<gt3r::Vfs>(&disc_->volume());
-    if (!db_.load(*vfs_)) {
-        const std::string err = db_.player_error();
-        vfs_.reset();
-        disc_.reset();
-        return err.empty() ? "Could not read GT3 car database." : err;
+    auto vfs = std::make_shared<gt3r::Vfs>(&disc->volume());
+    gt3r::data::CarDatabase db;
+    if (!db.load(*vfs)) {
+        const std::string err = db.player_error();
+        return err.empty() ? "Could not read car database." : err;
     }
-    colors_.load(*vfs_);
-    path_ = path;
-    sources_.clear();
+    gt3r::race::CarColors colors;
+    colors.load(*vfs);
+
+    std::lock_guard lock(mutex_);
+    Slot& s = slots_[slot];
+    s.disc = std::move(disc);
+    s.vfs = std::move(vfs);
+    s.db = std::move(db);
+    s.colors = std::move(colors);
+    s.path = path;
+    s.sources.clear();
+    s.pictures_scanned = false;
+    s.thumbs.clear();
+    s.logos.clear();
+    s.atlas_cache.clear();
     return {};
+}
+
+void Gt3Bridge::close_slot(size_t slot) {
+    if (slot >= kSlotCount) return;
+    std::lock_guard lock(mutex_);
+    Slot& s = slots_[slot];
+    s.disc.reset();
+    s.vfs.reset();
+    s.db = {};
+    s.colors = {};
+    s.path.clear();
+    s.sources.clear();
+    s.pictures_scanned = false;
+    s.thumbs.clear();
+    s.logos.clear();
+    s.atlas_cache.clear();
+}
+
+bool Gt3Bridge::has_slot(size_t slot) const {
+    if (slot >= kSlotCount) return false;
+    std::lock_guard lock(mutex_);
+    return slots_[slot].vfs != nullptr;
+}
+
+bool Gt3Bridge::slot_enabled(size_t slot) const {
+    if (slot >= kSlotCount) return false;
+    std::lock_guard lock(mutex_);
+    return slots_[slot].enabled;
+}
+
+void Gt3Bridge::set_slot_enabled(size_t slot, bool on) {
+    if (slot >= kSlotCount) return;
+    std::lock_guard lock(mutex_);
+    slots_[slot].enabled = on;
+}
+
+bool Gt3Bridge::any_enabled() const {
+    std::lock_guard lock(mutex_);
+    for (const Slot& s : slots_)
+        if (s.vfs && s.enabled) return true;
+    return false;
+}
+
+const std::string& Gt3Bridge::slot_path(size_t slot) const {
+    static const std::string kEmpty;
+    if (slot >= kSlotCount) return kEmpty;
+    std::lock_guard lock(mutex_);
+    return slots_[slot].path;
+}
+
+const gt3r::DiscInfo* Gt3Bridge::slot_info(size_t slot) const {
+    if (slot >= kSlotCount) return nullptr;
+    std::lock_guard lock(mutex_);
+    return slots_[slot].disc ? &slots_[slot].disc->info() : nullptr;
+}
+
+size_t Gt3Bridge::slot_car_count(size_t slot) const {
+    if (slot >= kSlotCount) return 0;
+    std::lock_guard lock(mutex_);
+    return slots_[slot].sources.size();
+}
+
+std::vector<gt3r::Vfs*> Gt3Bridge::fallback_vfs_list() const {
+    std::lock_guard lock(mutex_);
+    std::vector<gt3r::Vfs*> out;
+    for (const Slot& s : slots_)
+        if (s.vfs && s.enabled) out.push_back(s.vfs.get());
+    return out;
 }
 
 std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const std::map<int, std::string>& makers) {
     std::lock_guard lock(mutex_);
     std::vector<db::ModCarDef> defs;
-    sources_.clear();
-    if (!vfs_) return defs;
+    for (Slot& s : slots_) s.sources.clear();
+
+    bool any = false;
+    for (const Slot& s : slots_)
+        if (s.vfs && s.enabled) any = true;
+    if (!any) return defs;
 
     // Find a valid GT4 donor per drivetrain (0 FR, 1 FF, 2 4WD, 3 MR, 4 RR).
     std::string donors[5];
     std::string fallback_donor;
     const db::Table* dt_table = gt4_db.table("DRIVETRAIN");
     for (const db::CarEntry& c : gt4_db.cars()) {
-        if (c.label.rfind("gt3_", 0) == 0 || gt4_db.mod_cars().def(c.label)) continue;
+        if (c.label.rfind("gt3_", 0) == 0 || c.label.rfind("gtc_", 0) == 0 || gt4_db.mod_cars().def(c.label)) continue;
         if (!gt4_db.car_file(u64(c.id))) continue;
         if (fallback_donor.empty()) fallback_donor = c.label;
         if (dt_table) {
@@ -180,7 +266,7 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
         if (all) break;
     }
     if (fallback_donor.empty()) {
-        LOG_WARN("GT3 bridge: no GT4 donor car found (gt4 cars: %zu)", gt4_db.cars().size());
+        LOG_WARN("Disc bridge: no GT4 donor car found (gt4 cars: %zu)", gt4_db.cars().size());
         return defs;
     }
 
@@ -192,174 +278,186 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
     std::set<std::string> used_labels;
     for (const db::CarEntry& c : gt4_db.cars()) used_labels.insert(c.label);
 
-    LOG_INFO("GT3 bridge: scanning %zu GT3 cars (donor=%s, fallback_brand=%s)", db_.cars().size(), fallback_donor.c_str(),
-             polyphony.empty() ? "donor" : polyphony.c_str());
+    for (Slot& s : slots_) {
+        if (!s.vfs || !s.enabled) continue;
+        LOG_INFO("Disc bridge [%s]: scanning %zu cars (donor=%s, fallback_brand=%s)", s.id.c_str(), s.db.cars().size(),
+                 fallback_donor.c_str(), polyphony.empty() ? "donor" : polyphony.c_str());
 
-    size_t skipped_parts = 0, skipped_model = 0;
-    for (const gt3r::data::Car& c : db_.cars()) {
-        const auto body = db_.body(c.parts[5]);
-        const auto chassis = db_.chassis(c.parts[3]);
-        const auto engine = db_.engine(c.parts[6]);
-        const auto dt = db_.drivetrain(c.parts[13]);
-        const auto gear = db_.gearbox(c.parts[18]);
-        if (!body || !chassis || !engine || !dt || !gear || body->model.empty()) {
-            ++skipped_parts;
-            continue;
-        }
-
-        // Verify the GT3 car's model actually exists on the GT3 disc.
-        const std::string day_path = "cars/day/" + body->model;
-        const std::string menu_path = "menu/cars/" + body->model;
-        if (!vfs_->exists(day_path) && !vfs_->exists(menu_path)) {
-            ++skipped_model;
-            continue;
-        }
-
-        const std::string gt4_label = sanitize_label(c.label, used_labels);
-        used_labels.insert(gt4_label);
-
-        db::ModCarDef d;
-        d.label = gt4_label;
-        d.file = "gt3://" + c.label;
-        d.mod = "gt3";
-        d.name = fold_utf8_latin(!c.latin_name.empty() ? c.latin_name : c.name);
-        if (d.name.empty()) d.name = c.label;
-        d.maker = match_maker(c.maker, gt4_makers);
-        if (d.maker.empty()) d.maker = polyphony;
-        const u8 drive = dt->drive_type < 5 ? dt->drive_type : 0;
-        d.donor = !donors[drive].empty() ? donors[drive] : fallback_donor;
-        d.gt3_model = body->model;
-        if (c.year > 0) d.year = c.year;
-        d.price = (db_.language() == gt3r::Language::JP) ? c.price * 100u : c.price;
-        d.for_sale = true;
-
-        if (chassis->weight_kg > 0) {
-            const double scale = body->weight_permille > 0 ? double(body->weight_permille) / 1000.0 : 1.0;
-            d.weight_kg = u16(std::clamp(std::lround(chassis->weight_kg * scale), 100L, 65000L));
-        }
-        if (chassis->length_mm > 0) d.length_mm = chassis->length_mm;
-        if (body->width_mm > 0) d.width_mm = body->width_mm;
-        if (chassis->height_mm > 0) d.height_mm = chassis->height_mm;
-        if (chassis->wheelbase_mm > 0) d.wheelbase_mm = chassis->wheelbase_mm;
-        if (body->front_tread_mm > 0) d.front_track_mm = body->front_tread_mm;
-        if (body->rear_tread_mm > 0) d.rear_track_mm = body->rear_tread_mm;
-        if (chassis->front_weight_pct > 0 && chassis->front_weight_pct < 100) d.front_weight_pct = chassis->front_weight_pct;
-
-        d.drive = drive;
-        if (drive == 2 && dt->front_torque[2] > 0 && dt->front_torque[2] <= 100) d.front_torque_pct = dt->front_torque[2];
-
-        const size_t n_gears = std::min<size_t>(gear->gears, gear->ratios.size());
-        for (size_t i = 0; i < n_gears; ++i)
-            if (gear->ratios[i] > 0.05f) d.gears.push_back(gear->ratios[i]);
-        if (gear->final_drive > 0.05f) d.final_drive = gear->final_drive;
-        if (gear->reverse > 0.05f) d.reverse = gear->reverse;
-
-        const float scale = engine->torque_scale_pct ? float(engine->torque_scale_pct) / 100.0f : 1.0f;
-        const size_t n_pts = std::min(engine->rpm.size(), engine->torque.size());
-        for (size_t i = 0; i < n_pts; ++i) {
-            if (engine->rpm[i] > 0 && engine->torque[i] > 0)
-                d.curve.push_back({float(engine->rpm[i]), engine->torque[i] * scale * 9.80665f});
-        }
-        if (engine->rpm_limit_x100 > 0) d.max_rpm = float(engine->rpm_limit_x100) * 100.0f;
-        if (engine->power_ps > 0) d.power_kw = float(engine->power_ps) * 0.73549875f;
-        if (engine->torque_kgfm > 0) d.torque_nm = engine->torque_kgfm * 9.80665f;
-        if (engine->sound_id > 0) d.sound_id = engine->sound_id;
-
-        if (const auto ft = db_.tire(gt3r::data::TableId::FrontTire, c.parts[22]))
-            d.front_tire = read_gt3_tire_size(db_, ft->size);
-        if (const auto rt = db_.tire(gt3r::data::TableId::RearTire, c.parts[23]))
-            d.rear_tire = read_gt3_tire_size(db_, rt->size);
-
-        if (const std::vector<u32>* pids = colors_.ids(body->model)) {
-            const size_t count = std::min<size_t>(pids->size(), 64);
-            for (size_t i = 0; i < count; ++i) {
-                const u32 rgb = colors_.rgb((*pids)[i]);
-                d.paints.push_back({"", {u8(rgb & 0xFFu), u8((rgb >> 8) & 0xFFu), u8((rgb >> 16) & 0xFFu)}});
+        size_t skipped_parts = 0, skipped_model = 0;
+        for (const gt3r::data::Car& c : s.db.cars()) {
+            const auto body = s.db.body(c.parts[5]);
+            const auto chassis = s.db.chassis(c.parts[3]);
+            const auto engine = s.db.engine(c.parts[6]);
+            const auto dt = s.db.drivetrain(c.parts[13]);
+            const auto gear = s.db.gearbox(c.parts[18]);
+            if (!body || !chassis || !engine || !dt || !gear || body->model.empty()) {
+                ++skipped_parts;
+                continue;
             }
+
+            // Verify the car's model actually exists on this bridged disc.
+            const std::string day_path = "cars/day/" + body->model;
+            const std::string menu_path = "menu/cars/" + body->model;
+            if (!s.vfs->exists(day_path) && !s.vfs->exists(menu_path)) {
+                ++skipped_model;
+                continue;
+            }
+
+            const std::string gt4_label = sanitize_label(s.label_prefix, c.label, used_labels);
+            used_labels.insert(gt4_label);
+
+            db::ModCarDef d;
+            d.label = gt4_label;
+            d.file = "gt3://" + s.id + "/" + c.label;
+            d.mod = s.id;
+            d.name = fold_utf8_latin(!c.latin_name.empty() ? c.latin_name : c.name);
+            if (d.name.empty()) d.name = c.label;
+            d.maker = match_maker(c.maker, gt4_makers);
+            if (d.maker.empty()) d.maker = polyphony;
+            const u8 drive = dt->drive_type < 5 ? dt->drive_type : 0;
+            d.donor = !donors[drive].empty() ? donors[drive] : fallback_donor;
+            d.gt3_model = body->model;
+            if (c.year > 0) d.year = c.year;
+            d.price = (s.db.language() == gt3r::Language::JP) ? c.price * 100u : c.price;
+            d.for_sale = true;
+
+            if (chassis->weight_kg > 0) {
+                const double scale = body->weight_permille > 0 ? double(body->weight_permille) / 1000.0 : 1.0;
+                d.weight_kg = u16(std::clamp(std::lround(chassis->weight_kg * scale), 100L, 65000L));
+            }
+            if (chassis->length_mm > 0) d.length_mm = chassis->length_mm;
+            if (body->width_mm > 0) d.width_mm = body->width_mm;
+            if (chassis->height_mm > 0) d.height_mm = chassis->height_mm;
+            if (chassis->wheelbase_mm > 0) d.wheelbase_mm = chassis->wheelbase_mm;
+            if (body->front_tread_mm > 0) d.front_track_mm = body->front_tread_mm;
+            if (body->rear_tread_mm > 0) d.rear_track_mm = body->rear_tread_mm;
+            if (chassis->front_weight_pct > 0 && chassis->front_weight_pct < 100) d.front_weight_pct = chassis->front_weight_pct;
+
+            d.drive = drive;
+            if (drive == 2 && dt->front_torque[2] > 0 && dt->front_torque[2] <= 100) d.front_torque_pct = dt->front_torque[2];
+
+            const size_t n_gears = std::min<size_t>(gear->gears, gear->ratios.size());
+            for (size_t i = 0; i < n_gears; ++i)
+                if (gear->ratios[i] > 0.05f) d.gears.push_back(gear->ratios[i]);
+            if (gear->final_drive > 0.05f) d.final_drive = gear->final_drive;
+            if (gear->reverse > 0.05f) d.reverse = gear->reverse;
+
+            const float scale = engine->torque_scale_pct ? float(engine->torque_scale_pct) / 100.0f : 1.0f;
+            const size_t n_pts = std::min(engine->rpm.size(), engine->torque.size());
+            for (size_t i = 0; i < n_pts; ++i) {
+                if (engine->rpm[i] > 0 && engine->torque[i] > 0)
+                    d.curve.push_back({float(engine->rpm[i]), engine->torque[i] * scale * 9.80665f});
+            }
+            if (engine->rpm_limit_x100 > 0) d.max_rpm = float(engine->rpm_limit_x100) * 100.0f;
+            if (engine->power_ps > 0) d.power_kw = float(engine->power_ps) * 0.73549875f;
+            if (engine->torque_kgfm > 0) d.torque_nm = engine->torque_kgfm * 9.80665f;
+            if (engine->sound_id > 0) d.sound_id = engine->sound_id;
+
+            if (const auto ft = s.db.tire(gt3r::data::TableId::FrontTire, c.parts[22]))
+                d.front_tire = read_gt3_tire_size(s.db, ft->size);
+            if (const auto rt = s.db.tire(gt3r::data::TableId::RearTire, c.parts[23]))
+                d.rear_tire = read_gt3_tire_size(s.db, rt->size);
+
+            if (const std::vector<u32>* pids = s.colors.ids(body->model)) {
+                const size_t count = std::min<size_t>(pids->size(), 64);
+                for (size_t i = 0; i < count; ++i) {
+                    const u32 rgb = s.colors.rgb((*pids)[i]);
+                    d.paints.push_back({"", {u8(rgb & 0xFFu), u8((rgb >> 8) & 0xFFu), u8((rgb >> 16) & 0xFFu)}});
+                }
+            }
+            if (d.paints.empty()) d.paints.push_back({"", {200, 200, 200}});
+
+            const gt3r::data::CarDatabase::EngineSound es = s.db.engine_sound(c);
+            s.sources[gt4_label] = Gt3CarSource{c.label, body->model, engine->sound_id, es.variant};
+            defs.push_back(std::move(d));
         }
-        if (d.paints.empty()) d.paints.push_back({"", {200, 200, 200}});
 
-        const gt3r::data::CarDatabase::EngineSound es = db_.engine_sound(c);
-        sources_[gt4_label] = Gt3CarSource{c.label, body->model, engine->sound_id, es.variant};
-        defs.push_back(std::move(d));
+        if (skipped_parts || skipped_model)
+            LOG_INFO("Disc bridge [%s]: skipped %zu (missing parts) + %zu (missing model)", s.id.c_str(), skipped_parts, skipped_model);
     }
-
-    if (skipped_parts || skipped_model)
-        LOG_INFO("GT3 bridge: skipped %zu (missing parts) + %zu (missing model)", skipped_parts, skipped_model);
-    if (skipped_parts || skipped_model)
-        LOG_INFO("GT3 bridge: skipped %zu (missing parts) + %zu (missing model)", skipped_parts, skipped_model);
-
-    // Audit: check if any car model files under cars/day/ are not in db_.cars().
-    std::set<std::string> used_models;
-    for (const auto& [_, src] : sources_) used_models.insert(src.gt3_model);
-    size_t unreferenced_models = 0;
-    for (const std::string& m : vfs_->list_dir("cars/day/"))
-        if (!used_models.count(m)) ++unreferenced_models;
-    if (unreferenced_models)
-        LOG_INFO("GT3 bridge: %zu model files in cars/day/ are not in GT3 paramdb", unreferenced_models);
 
     return defs;
 }
 
+const Gt3Bridge::Slot* Gt3Bridge::find_slot_for_car_locked(const std::string& gt4_label, const Gt3CarSource** out_src) const {
+    for (const Slot& s : slots_) {
+        if (!s.vfs || !s.enabled) continue;
+        if (const auto it = s.sources.find(gt4_label); it != s.sources.end()) {
+            if (out_src) *out_src = &it->second;
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
 const Gt3CarSource* Gt3Bridge::find(const std::string& gt4_label) const {
     std::lock_guard lock(mutex_);
-    const auto it = sources_.find(gt4_label);
-    return it != sources_.end() ? &it->second : nullptr;
+    const Gt3CarSource* src = nullptr;
+    find_slot_for_car_locked(gt4_label, &src);
+    return src;
 }
 
 std::optional<Bytes> Gt3Bridge::read_car_model(const std::string& gt4_label, bool menu, bool night) const {
     std::lock_guard lock(mutex_);
-    if (!vfs_) return std::nullopt;
-    const auto it = sources_.find(gt4_label);
-    const Gt3CarSource* src = it != sources_.end() ? &it->second : nullptr;
-    if (!src) return std::nullopt;
+    const Gt3CarSource* src = nullptr;
+    const Slot* s = find_slot_for_car_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
     if (menu) {
-        if (std::optional<Bytes> b = vfs_->read("menu/cars/" + src->gt3_model)) return b;
-        return vfs_->read("cars/day/" + src->gt3_model);
+        if (std::optional<Bytes> b = s->vfs->read("menu/cars/" + src->gt3_model)) return b;
+        return s->vfs->read("cars/day/" + src->gt3_model);
     }
     if (night) {
-        if (std::optional<Bytes> b = vfs_->read("cars/night/" + src->gt3_model)) return b;
+        if (std::optional<Bytes> b = s->vfs->read("cars/night/" + src->gt3_model)) return b;
     }
-    return vfs_->read("cars/day/" + src->gt3_model);
+    return s->vfs->read("cars/day/" + src->gt3_model);
 }
 
 std::optional<Bytes> Gt3Bridge::read_brake_parts() const {
     std::lock_guard lock(mutex_);
-    return vfs_ ? vfs_->read("race/brake.bin") : std::nullopt;
+    for (const Slot& s : slots_) {
+        if (!s.vfs || !s.enabled) continue;
+        if (std::optional<Bytes> b = s.vfs->read("race/brake.bin")) return b;
+    }
+    return std::nullopt;
 }
 
-void Gt3Bridge::init_pictures_locked() const {
-    if (pictures_scanned_ || !vfs_ || !disc_) return;
-    pictures_scanned_ = true;
+void Gt3Bridge::init_pictures_locked(const Slot& s) const {
+    if (s.pictures_scanned || !s.vfs || !s.disc) return;
+    s.pictures_scanned = true;
 
     std::set<std::string> gt3_labels;
-    for (const auto& [_, src] : sources_) gt3_labels.insert(src.gt3_label);
+    for (const auto& [_, src] : s.sources) gt3_labels.insert(src.gt3_label);
 
     std::string lang = "US";
-    if (disc_->info().region == gt3r::Region::Japan) lang = "JP";
-    else if (disc_->info().region == gt3r::Region::Europe) lang = "UK";
+    if (s.disc->info().region == gt3r::Region::Japan) lang = "JP";
+    else if (s.disc->info().region == gt3r::Region::Europe) lang = "UK";
 
-    std::vector<std::string> files = gt3r::menu::list_menu_files(*vfs_, lang, ".pmb");
-    if (files.empty() && lang != "US") files = gt3r::menu::list_menu_files(*vfs_, "US", ".pmb");
+    std::vector<std::string> files = gt3r::menu::list_menu_files(*s.vfs, lang, ".pmb");
+    if (files.empty() && lang != "US") files = gt3r::menu::list_menu_files(*s.vfs, "US", ".pmb");
 
-    auto strip_suffix = [](const std::string& s, const char* suffix) -> std::optional<std::string> {
+    auto strip_suffix = [](const std::string& str, const char* suffix) -> std::optional<std::string> {
         const size_t n = std::strlen(suffix);
-        if (s.size() > n && s.compare(s.size() - n, n, suffix) == 0) return s.substr(0, s.size() - n);
+        if (str.size() > n && str.compare(str.size() - n, n, suffix) == 0) return str.substr(0, str.size() - n);
         return std::nullopt;
     };
     auto match_car_label = [&](const std::string& name) -> std::string {
         if (gt3_labels.count(name)) return name;
         if (name.rfind("ar_", 0) == 0 && gt3_labels.count(name.substr(3))) return name.substr(3);
         if (name.rfind("arm_", 0) == 0 && gt3_labels.count(name.substr(4))) return name.substr(4);
+        if (name.rfind("gtc", 0) == 0) {
+            if (const size_t u = name.find('_'); u != std::string::npos && gt3_labels.count(name.substr(u + 1)))
+                return name.substr(u + 1);
+        }
         return {};
     };
 
     for (const std::string& pmb_path : files) {
         const bool is_arcade = pmb_path.find("/arcade") != std::string::npos;
         const bool is_gtmode = pmb_path.find("/gt_mode") != std::string::npos;
-        if (!is_arcade && !is_gtmode) continue;
+        const bool is_concept = pmb_path.find("/concept") != std::string::npos;
+        if (!is_arcade && !is_gtmode && !is_concept) continue;
 
-        const std::optional<Bytes> raw = vfs_->read(pmb_path);
+        const std::optional<Bytes> raw = s.vfs->read(pmb_path);
         if (!raw || !gt3r::menu::PmbFile::is_pmb(*raw)) continue;
         gt3r::menu::PmbFile pmb;
         try {
@@ -374,16 +472,16 @@ void Gt3Bridge::init_pictures_locked() const {
             const PmbSprite sp{pmb_path, e.image->image, e.image->uv, e.w, e.h};
             if (const std::optional<std::string> mini_base = strip_suffix(e.name, "_mini")) {
                 const std::string label = match_car_label(*mini_base);
-                if (!label.empty()) thumbs_.try_emplace(label, sp);
+                if (!label.empty()) s.thumbs.try_emplace(label, sp);
                 return;
             }
             const std::string label = match_car_label(e.name);
             if (label.empty()) return;
-            if (is_arcade) {
-                if (e.w > 0 && e.w <= 140.0f && e.h > 0 && e.h <= 90.0f) thumbs_.try_emplace(label, sp);
-                else if (e.w > 140.0f) logos_.try_emplace(label, sp);
+            if (is_arcade || is_concept) {
+                if (e.w > 0 && e.w <= 140.0f && e.h > 0 && e.h <= 90.0f) s.thumbs.try_emplace(label, sp);
+                else if (e.w > 140.0f) s.logos.try_emplace(label, sp);
             } else if (is_gtmode) {
-                logos_.try_emplace(label, sp);
+                s.logos.try_emplace(label, sp);
             }
         };
 
@@ -395,14 +493,14 @@ void Gt3Bridge::init_pictures_locked() const {
             }
         }
     }
-    LOG_INFO("GT3 bridge: indexed %zu thumbnails and %zu logos from .pmb atlases", thumbs_.size(), logos_.size());
+    LOG_INFO("Disc bridge [%s]: indexed %zu thumbnails and %zu logos from .pmb atlases", s.id.c_str(), s.thumbs.size(), s.logos.size());
 }
 
-std::optional<gt3r::Tex1::Image> Gt3Bridge::crop_sprite_locked(const PmbSprite& sp) const {
+std::optional<gt3r::Tex1::Image> Gt3Bridge::crop_sprite_locked(const Slot& s, const PmbSprite& sp) const {
     const auto key = std::make_pair(sp.pmb_path, sp.image_index);
-    auto it = atlas_cache_.find(key);
-    if (it == atlas_cache_.end()) {
-        const std::optional<Bytes> raw = vfs_->read(sp.pmb_path);
+    auto it = s.atlas_cache.find(key);
+    if (it == s.atlas_cache.end()) {
+        const std::optional<Bytes> raw = s.vfs->read(sp.pmb_path);
         if (!raw) return std::nullopt;
         gt3r::Tex1::Image decoded;
         try {
@@ -419,7 +517,7 @@ std::optional<gt3r::Tex1::Image> Gt3Bridge::crop_sprite_locked(const PmbSprite& 
             return std::nullopt;
         }
         if (!decoded.width || !decoded.height || decoded.rgba.empty()) return std::nullopt;
-        it = atlas_cache_.emplace(key, std::move(decoded)).first;
+        it = s.atlas_cache.emplace(key, std::move(decoded)).first;
     }
 
     const gt3r::Tex1::Image& src = it->second;
@@ -451,26 +549,26 @@ std::optional<gt3r::Tex1::Image> Gt3Bridge::crop_sprite_locked(const PmbSprite& 
 
 std::optional<std::pair<float, float>> Gt3Bridge::car_picture_size(const std::string& gt4_label, bool logo) const {
     std::lock_guard lock(mutex_);
-    if (!vfs_) return std::nullopt;
-    const auto sit = sources_.find(gt4_label);
-    if (sit == sources_.end()) return std::nullopt;
-    init_pictures_locked();
-    const auto& map = logo ? logos_ : thumbs_;
-    const auto it = map.find(sit->second.gt3_label);
+    const Gt3CarSource* src = nullptr;
+    const Slot* s = find_slot_for_car_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    init_pictures_locked(*s);
+    const auto& map = logo ? s->logos : s->thumbs;
+    const auto it = map.find(src->gt3_label);
     if (it == map.end() || it->second.w <= 0 || it->second.h <= 0) return std::nullopt;
     return std::pair{it->second.w, it->second.h};
 }
 
 std::optional<gt3r::Tex1::Image> Gt3Bridge::read_car_picture(const std::string& gt4_label, bool logo) const {
     std::lock_guard lock(mutex_);
-    if (!vfs_) return std::nullopt;
-    const auto sit = sources_.find(gt4_label);
-    if (sit == sources_.end()) return std::nullopt;
-    init_pictures_locked();
-    const auto& map = logo ? logos_ : thumbs_;
-    const auto it = map.find(sit->second.gt3_label);
+    const Gt3CarSource* src = nullptr;
+    const Slot* s = find_slot_for_car_locked(gt4_label, &src);
+    if (!s || !src) return std::nullopt;
+    init_pictures_locked(*s);
+    const auto& map = logo ? s->logos : s->thumbs;
+    const auto it = map.find(src->gt3_label);
     if (it == map.end()) return std::nullopt;
-    return crop_sprite_locked(it->second);
+    return crop_sprite_locked(*s, it->second);
 }
 
 } // namespace gt4r

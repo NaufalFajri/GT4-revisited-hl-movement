@@ -283,7 +283,8 @@ bool CarSound::load(int sound_id, int variant) {
         std::shared_ptr<const gt3r::sound::EngineBank> b;
         try {
             std::optional<Bytes> d = vfs_.read(path);
-            if (!d && fallback_vfs_) d = fallback_vfs_->read(path);
+            for (size_t fi = 0; !d && fi < fallback_vfs_.size(); ++fi)
+                if (fallback_vfs_[fi]) d = fallback_vfs_[fi]->read(path);
             if (d) b = std::make_shared<const gt3r::sound::EngineBank>(parse_engine_bank(*d));
         } catch (const std::exception& e) {
             LOG_WARN("%s: %s", path.c_str(), e.what());

@@ -150,7 +150,10 @@ public:
             ui.tab(x, 25, 17, kNames[i], i == page_, on_tabs_ && i == page_);
             x += tabs_[i].w + 6;
         }
-        if (page_ == kMods && mod_.empty() && app.vfs() && app.vfs()->mods().empty() && !app.gt3_bridge_loaded())
+        const bool has_bridges = app.gt3_bridge_loaded() &&
+                                 (app.gt3_bridge_loaded()->has_slot(Gt3Bridge::kGt3) ||
+                                  app.gt3_bridge_loaded()->has_slot(Gt3Bridge::kConcept));
+        if (page_ == kMods && mod_.empty() && app.vfs() && app.vfs()->mods().empty() && !has_bridges)
             ui.text(30, 150, "No mods are installed.", colors::kDim);
         rows_.render(ui, {20, 48, 600, 17 * 16 + 1}, !on_tabs_);
         if (!message_.empty()) ui.text(24, 327, Ui::elide(message_, 590), message_bad_ ? colors::kBad : colors::kGood);
@@ -545,21 +548,28 @@ private:
             rows_.info("The last one could not be opened", "").bad = true;
             for (const std::string& line : Ui::wrap(app.last_error(), 560)) rows_.info(line, "");
         }
-        rows_.heading("Gran Turismo 3 bridge");
-        if (const Gt3Bridge* gt3 = app.gt3_bridge_loaded()) {
-            const gt3r::DiscInfo& gi = gt3->info();
-            std::string status = gi.description;
-            if (!app.gt3_bridge_enabled()) status += " (disabled in Mods)";
-            else if (gt3->car_count()) status += " (" + std::to_string(gt3->car_count()) + " bridged)";
-            rows_.info("GT3 disc", status);
-        }
-        PageRow& gt3_row = rows_.action("GT3 disc image", app.gt3_bridge_loaded() ? gt3r::platform::disc_file_name(app.gt3_bridge_loaded()->path()) : std::string("none"),
-                                        "choose .iso or .chd", [a] { a->show_open_gt3_dialog(); });
-        if (app.gt3_bridge_loaded()) gt3_row.other = [a] { a->close_gt3_disc(); }, gt3_row.other_hint = "clear";
-        if (!app.gt3_error().empty()) {
-            rows_.info("GT3 disc could not be opened", "").bad = true;
-            for (const std::string& line : Ui::wrap(app.gt3_error(), 560)) rows_.info(line, "");
-        }
+        auto bridge_section = [&](size_t slot, const char* heading, const char* label) {
+            rows_.heading(heading);
+            const Gt3Bridge* b = app.gt3_bridge_loaded();
+            const bool loaded = b && b->has_slot(slot);
+            if (loaded) {
+                if (const gt3r::DiscInfo* gi = b->slot_info(slot)) {
+                    std::string status = gi->description;
+                    if (!b->slot_enabled(slot)) status += " (disabled in Mods)";
+                    else if (b->slot_car_count(slot)) status += " (" + std::to_string(b->slot_car_count(slot)) + " bridged)";
+                    rows_.info("Disc", status);
+                }
+            }
+            PageRow& r = rows_.action(label, loaded ? gt3r::platform::disc_file_name(b->slot_path(slot)) : std::string("none"),
+                                      "choose .iso or .chd", [a, slot] { a->show_open_bridge_dialog(slot); });
+            if (loaded) r.other = [a, slot] { a->close_bridge_disc(slot); }, r.other_hint = "clear";
+            if (!app.bridge_error(slot).empty()) {
+                rows_.info("Disc could not be opened", "").bad = true;
+                for (const std::string& line : Ui::wrap(app.bridge_error(slot), 560)) rows_.info(line, "");
+            }
+        };
+        bridge_section(Gt3Bridge::kGt3, "Gran Turismo 3 bridge", "GT3 disc image");
+        bridge_section(Gt3Bridge::kConcept, "Gran Turismo Concept bridge", "GT Concept disc image");
         if (!discs_.empty()) rows_.heading("Discs opened before");
         for (const Known& k : discs_) {
             const bool open = !current.empty() && gt3r::platform::same_disc_path(k.path, current);
@@ -694,13 +704,23 @@ private:
                               if (!pack_picking_) say("A folder picker could not be shown.", true);
                           });
         });
-        if (const Gt3Bridge* gt3 = app.gt3_bridge_loaded()) {
-            rows_.heading("Disc bridges");
-            PageRow& r = rows_.choice("Gran Turismo 3", {"Not used", "Used"}, app.gt3_bridge_enabled(),
-                                      [a](size_t i) { a->set_gt3_bridge_enabled(i == 1); });
-            r.value = std::string(app.gt3_bridge_enabled() ? "Used" : "Not used") + "   " +
-                      gt3r::platform::disc_file_name(gt3->path()) +
-                      (gt3->car_count() ? " (" + count_text(gt3->car_count(), "car", "cars") + ")" : "");
+        if (const Gt3Bridge* b = app.gt3_bridge_loaded()) {
+            const bool has_gt3 = b->has_slot(Gt3Bridge::kGt3);
+            const bool has_gtc = b->has_slot(Gt3Bridge::kConcept);
+            if (has_gt3 || has_gtc) {
+                rows_.heading("Disc bridges");
+                auto add_bridge_row = [&](size_t slot, const char* title) {
+                    if (!b->has_slot(slot)) return;
+                    const bool on = b->slot_enabled(slot);
+                    PageRow& r = rows_.choice(title, {"Not used", "Used"}, on, [a, slot](size_t i) { a->set_bridge_enabled(slot, i == 1); });
+                    const size_t n = b->slot_car_count(slot);
+                    r.value = std::string(on ? "Used" : "Not used") + "   " +
+                              gt3r::platform::disc_file_name(b->slot_path(slot)) +
+                              (n ? " (" + count_text(n, "car", "cars") + ")" : "");
+                };
+                add_bridge_row(Gt3Bridge::kGt3, "Gran Turismo 3");
+                add_bridge_row(Gt3Bridge::kConcept, "Gran Turismo Concept");
+            }
         }
         if (!app.vfs() || app.vfs()->mods().empty()) return;
         rows_.heading("The upper one wins where two change the same file");

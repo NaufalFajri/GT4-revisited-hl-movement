@@ -75,7 +75,11 @@ void SDLCALL on_dialog(void* user, const char* const* files, int) {
 }
 
 void SDLCALL on_gt3_dialog(void* user, const char* const* files, int) {
-    if (files && files[0]) static_cast<App*>(user)->request_gt3_disc(files[0]);
+    if (files && files[0]) static_cast<App*>(user)->request_bridge_disc(Gt3Bridge::kGt3, files[0]);
+}
+
+void SDLCALL on_gtc_dialog(void* user, const char* const* files, int) {
+    if (files && files[0]) static_cast<App*>(user)->request_bridge_disc(Gt3Bridge::kConcept, files[0]);
 }
 
 // The process's resident memory in bytes (0 where it is not read).
@@ -321,12 +325,13 @@ bool App::init(int argc, char** argv) {
     dialog_mutex_ = SDL_CreateMutex();
 
     std::string disc_path;
-    std::string gt3_disc_path;
+    std::array<std::string, Gt3Bridge::kSlotCount> bridge_paths;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool has_value = i + 1 < argc;
         if (a == "--browse" && has_value) browse_ = argv[++i];
-        else if (a == "--gt3-disc" && has_value) gt3_disc_path = argv[++i];
+        else if (a == "--gt3-disc" && has_value) bridge_paths[Gt3Bridge::kGt3] = argv[++i];
+        else if (a == "--gtc-disc" && has_value) bridge_paths[Gt3Bridge::kConcept] = argv[++i];
         else if (a == "--shot" && has_value) shot_path_ = argv[++i];
         else if (a == "--screen" && has_value) start_ = argv[++i];
         else if (a == "--shot-frame" && has_value) shot_frame_ = std::atoi(argv[++i]);
@@ -358,12 +363,20 @@ bool App::init(int argc, char** argv) {
     if (recorder_) apply_sound(); // (no music in a recording)
     if (disc_path.empty()) disc_path = config_.get("game", "disc").value_or("");
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
-    const bool gt3_from_cli = !gt3_disc_path.empty();
-    if (!gt3_from_cli) {
-        gt3_disc_path = config_.get("gt3", "disc").value_or("");
-        gt3_enabled_ = config_.get("gt3", "enabled").value_or("on") != "off";
+    static constexpr const char* kBridgeSections[Gt3Bridge::kSlotCount] = {"gt3", "gtc"};
+    for (size_t s = 0; s < Gt3Bridge::kSlotCount; ++s) {
+        const bool from_cli = !bridge_paths[s].empty();
+        bool enabled = true;
+        if (!from_cli) {
+            bridge_paths[s] = config_.get(kBridgeSections[s], "disc").value_or("");
+            enabled = config_.get(kBridgeSections[s], "enabled").value_or("on") != "off";
+        }
+        if (!bridge_paths[s].empty()) {
+            if (!gt3_bridge_) gt3_bridge_ = std::make_unique<Gt3Bridge>();
+            gt3_bridge_->set_slot_enabled(s, enabled);
+            bridge_errors_[s] = open_bridge_disc(s, bridge_paths[s]);
+        }
     }
-    if (!gt3_disc_path.empty()) gt3_error_ = open_gt3_disc(gt3_disc_path);
     if (disc_) {
         push(make_hub_screen());
         if (!sweep_.empty()) push(make_sweep_screen(sweep_, sweep_out_.empty() ? std::string("sweep") : sweep_out_));
@@ -498,45 +511,50 @@ void App::request_disc(std::string path) {
     SDL_UnlockMutex(dialog_mutex_);
 }
 
-std::string App::open_gt3_disc(const std::string& path) {
-    auto bridge = std::make_unique<Gt3Bridge>();
-    if (const std::string err = bridge->open(path); !err.empty()) {
-        LOG_WARN("Could not open GT3 disc %s: %s", path.c_str(), err.c_str());
+std::string App::open_bridge_disc(size_t slot, const std::string& path) {
+    if (slot >= Gt3Bridge::kSlotCount) return "Invalid bridge slot.";
+    if (!gt3_bridge_) gt3_bridge_ = std::make_unique<Gt3Bridge>();
+    if (const std::string err = gt3_bridge_->open_slot(slot, path); !err.empty()) {
+        LOG_WARN("Could not open bridge disc %s: %s", path.c_str(), err.c_str());
         return err;
     }
-    gt3_bridge_ = std::move(bridge);
-    gt3_error_.clear();
-    config_.set("gt3", "disc", path);
+    bridge_errors_[slot].clear();
+    const char* section = slot == Gt3Bridge::kConcept ? "gtc" : "gt3";
+    config_.set(section, "disc", path);
     save_config();
     if (db_) sync_gt3_bridge();
     return {};
 }
 
-void App::close_gt3_disc() {
-    gt3_bridge_.reset();
-    gt3_error_.clear();
-    config_.set("gt3", "disc", "");
+void App::close_bridge_disc(size_t slot) {
+    if (slot >= Gt3Bridge::kSlotCount) return;
+    if (gt3_bridge_) gt3_bridge_->close_slot(slot);
+    bridge_errors_[slot].clear();
+    const char* section = slot == Gt3Bridge::kConcept ? "gtc" : "gt3";
+    config_.set(section, "disc", "");
     save_config();
-    if (db_) {
-        db_->remove_cars_with_prefix("gt3://");
-        ++mods_generation_;
-    }
+    if (db_) sync_gt3_bridge();
 }
 
-void App::show_open_gt3_dialog() {
-    SDL_ShowOpenFileDialog(on_gt3_dialog, this, window_, kDiscFilters, SDL_arraysize(kDiscFilters), nullptr, false);
+void App::show_open_bridge_dialog(size_t slot) {
+    if (slot >= Gt3Bridge::kSlotCount) return;
+    SDL_ShowOpenFileDialog(slot == Gt3Bridge::kConcept ? on_gtc_dialog : on_gt3_dialog, this, window_, kDiscFilters,
+                           SDL_arraysize(kDiscFilters), nullptr, false);
 }
 
-void App::request_gt3_disc(std::string path) {
+void App::request_bridge_disc(size_t slot, std::string path) {
+    if (slot >= Gt3Bridge::kSlotCount) return;
     SDL_LockMutex(dialog_mutex_);
-    gt3_dialog_result_ = std::move(path);
+    bridge_dialog_results_[slot] = std::move(path);
     SDL_UnlockMutex(dialog_mutex_);
 }
 
-void App::set_gt3_bridge_enabled(bool on) {
-    if (gt3_enabled_ == on) return;
-    gt3_enabled_ = on;
-    config_.set("gt3", "enabled", on ? "on" : "off");
+void App::set_bridge_enabled(size_t slot, bool on) {
+    if (slot >= Gt3Bridge::kSlotCount || !gt3_bridge_) return;
+    if (gt3_bridge_->slot_enabled(slot) == on) return;
+    gt3_bridge_->set_slot_enabled(slot, on);
+    const char* section = slot == Gt3Bridge::kConcept ? "gtc" : "gt3";
+    config_.set(section, "enabled", on ? "on" : "off");
     save_config();
     if (db_) sync_gt3_bridge();
 }
@@ -544,10 +562,10 @@ void App::set_gt3_bridge_enabled(bool on) {
 void App::sync_gt3_bridge() {
     if (!db_ || db_->prologue()) return;
     db_->remove_cars_with_prefix("gt3://");
-    if (gt3_bridge_ && gt3_enabled_) {
+    if (gt3_bridge_ && gt3_bridge_->any_enabled()) {
         std::vector<db::ModCarDef> defs = gt3_bridge_->build_mod_cars(*db_, db_->makers());
         const std::vector<std::string> added = db_->add_extra_cars(std::move(defs));
-        LOG_INFO("GT3 bridge: added %zu cars from %s", added.size(), gt3_bridge_->path().c_str());
+        LOG_INFO("Disc bridge: added %zu cars", added.size());
     }
     ++mods_generation_;
 }
@@ -722,16 +740,20 @@ SDL_AppResult App::iterate() {
     // A frame that came long after the last one ended: the time went outside the frame's work.
     if (end_ticks_ && double(now - end_ticks_) / 1e6 > 250) LOG_WARN("Frame %d: %.0f ms between frames", frame_, double(now - end_ticks_) / 1e6);
 
-    std::string chosen, gt3_chosen, mod;
+    std::string chosen, mod;
+    std::array<std::string, Gt3Bridge::kSlotCount> bridge_chosen;
     SDL_LockMutex(dialog_mutex_);
     chosen.swap(dialog_result_);
-    gt3_chosen.swap(gt3_dialog_result_);
+    for (size_t s = 0; s < Gt3Bridge::kSlotCount; ++s) bridge_chosen[s].swap(bridge_dialog_results_[s]);
     mod.swap(dropped_mod_);
     SDL_UnlockMutex(dialog_mutex_);
-    if (!gt3_chosen.empty()) {
-        gt3_enabled_ = true;
-        config_.set("gt3", "enabled", "on");
-        gt3_error_ = open_gt3_disc(gt3_chosen);
+    for (size_t s = 0; s < Gt3Bridge::kSlotCount; ++s) {
+        if (!bridge_chosen[s].empty()) {
+            if (!gt3_bridge_) gt3_bridge_ = std::make_unique<Gt3Bridge>();
+            gt3_bridge_->set_slot_enabled(s, true);
+            config_.set(s == Gt3Bridge::kConcept ? "gtc" : "gt3", "enabled", "on");
+            bridge_errors_[s] = open_bridge_disc(s, bridge_chosen[s]);
+        }
     }
     if (!mod.empty() && disc_) push(make_settings_screen(*this, kModsPage, mod)); // a .zip dropped: the Mods page installs it
     if (!chosen.empty()) {

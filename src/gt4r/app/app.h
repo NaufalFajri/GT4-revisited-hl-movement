@@ -108,17 +108,17 @@ public:
     // A disc to open on the next frame (the dialog's answer, a dropped file).
     void request_disc(std::string path);
 
-    // Optional Gran Turismo 3 disc for bridging GT3 cars into GT4 at runtime.
-    std::string open_gt3_disc(const std::string& path);
-    void close_gt3_disc();
-    void show_open_gt3_dialog();
-    void request_gt3_disc(std::string path);
-    Gt3Bridge* gt3_bridge() { return gt3_enabled_ ? gt3_bridge_.get() : nullptr; }
-    const Gt3Bridge* gt3_bridge() const { return gt3_enabled_ ? gt3_bridge_.get() : nullptr; }
+    // Optional Gran Turismo 3 and Gran Turismo Concept discs for bridging cars into GT4 at runtime.
+    std::string open_bridge_disc(size_t slot, const std::string& path);
+    void close_bridge_disc(size_t slot);
+    void show_open_bridge_dialog(size_t slot);
+    void request_bridge_disc(size_t slot, std::string path);
+    Gt3Bridge* gt3_bridge() { return gt3_bridge_ && gt3_bridge_->any_enabled() ? gt3_bridge_.get() : nullptr; }
+    const Gt3Bridge* gt3_bridge() const { return gt3_bridge_ && gt3_bridge_->any_enabled() ? gt3_bridge_.get() : nullptr; }
     const Gt3Bridge* gt3_bridge_loaded() const { return gt3_bridge_.get(); }
-    bool gt3_bridge_enabled() const { return gt3_enabled_; }
-    void set_gt3_bridge_enabled(bool on);
-    const std::string& gt3_error() const { return gt3_error_; }
+    bool bridge_enabled(size_t slot) const { return gt3_bridge_ && gt3_bridge_->slot_enabled(slot); }
+    void set_bridge_enabled(size_t slot, bool on);
+    const std::string& bridge_error(size_t slot) const { return bridge_errors_[slot]; }
     // The discs opened before ([game] recent1.., the latest first), what each was then, and one taken off the list.
     std::vector<std::string> recent_discs() const;
     std::optional<gt3r::platform::DiscRecord> disc_record(const std::string& path) const;
@@ -352,9 +352,8 @@ private:
     std::unique_ptr<gt3r::AudioEngine> audio_;
     std::unique_ptr<Disc> disc_;
     std::unique_ptr<Gt3Bridge> gt3_bridge_;
-    bool gt3_enabled_ = true;
-    std::string gt3_error_;
-    std::string gt3_dialog_result_;
+    std::array<std::string, Gt3Bridge::kSlotCount> bridge_errors_;
+    std::array<std::string, Gt3Bridge::kSlotCount> bridge_dialog_results_;
     void sync_gt3_bridge();
     std::unique_ptr<gt3r::Vfs> vfs_;
     std::unique_ptr<db::SpecDb> db_;

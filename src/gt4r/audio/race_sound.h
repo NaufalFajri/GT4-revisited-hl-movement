@@ -97,7 +97,7 @@ public:
     // Ours: the player's own songs beside the play list's pieces (your_music.h; null: the disc's alone), and whether the
     // songs of this race are remembered for the next ([music] next_race = same; a demonstration's are not).
     void set_your_music(YourMusic* music, bool remember = true) { yours_ = music, remember_song_ = remember; }
-    void set_fallback_vfs(gt3r::Vfs* vfs) { fallback_vfs_ = vfs; }
+    void set_fallback_vfs(std::vector<gt3r::Vfs*> vfs) { fallback_vfs_ = std::move(vfs); }
     // A helicopter's sound overhead (a replay's view from the air).
     void set_helicopter(bool on) { helicopter_ = on; }
     // A split screen's other views' cameras (0x3B5E80: car i is heard as its own view's, i its number; 0x398B70: the course by
@@ -195,7 +195,7 @@ private:
     void quiet_course();
 
     gt3r::Vfs& vfs_;
-    gt3r::Vfs* fallback_vfs_ = nullptr;
+    std::vector<gt3r::Vfs*> fallback_vfs_;
     gt3r::VoiceMixer& mixer_;
     SoundDriver& driver_;
     std::shared_ptr<SoundLibrary> library_;

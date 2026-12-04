@@ -44,6 +44,8 @@ public:
     bool slot_enabled(size_t slot) const;
     void set_slot_enabled(size_t slot, bool on);
     bool any_enabled() const;
+    bool allow_duplicates() const;
+    void set_allow_duplicates(bool on);
 
     const std::string& slot_path(size_t slot) const;
     const gt3r::DiscInfo* slot_info(size_t slot) const;
@@ -96,6 +98,7 @@ private:
     std::optional<gt3r::Tex1::Image> crop_sprite_locked(const Slot& s, const PmbSprite& sp) const;
 
     mutable std::mutex mutex_;
+    bool allow_duplicates_ = false;
     std::array<Slot, kSlotCount> slots_{
         Slot{"gt3", "gt3_", true},
         Slot{"gtc", "gtc_", true},

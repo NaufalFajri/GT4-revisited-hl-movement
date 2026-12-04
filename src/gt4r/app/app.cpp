@@ -363,6 +363,7 @@ bool App::init(int argc, char** argv) {
     if (recorder_) apply_sound(); // (no music in a recording)
     if (disc_path.empty()) disc_path = config_.get("game", "disc").value_or("");
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
+    bridge_allow_duplicates_ = config_.get("bridge", "allow_duplicates").value_or("off") == "on";
     static constexpr const char* kBridgeSections[Gt3Bridge::kSlotCount] = {"gt3", "gtc"};
     for (size_t s = 0; s < Gt3Bridge::kSlotCount; ++s) {
         const bool from_cli = !bridge_paths[s].empty();
@@ -373,6 +374,7 @@ bool App::init(int argc, char** argv) {
         }
         if (!bridge_paths[s].empty()) {
             if (!gt3_bridge_) gt3_bridge_ = std::make_unique<Gt3Bridge>();
+            gt3_bridge_->set_allow_duplicates(bridge_allow_duplicates_);
             gt3_bridge_->set_slot_enabled(s, enabled);
             bridge_errors_[s] = open_bridge_disc(s, bridge_paths[s]);
         }
@@ -513,7 +515,10 @@ void App::request_disc(std::string path) {
 
 std::string App::open_bridge_disc(size_t slot, const std::string& path) {
     if (slot >= Gt3Bridge::kSlotCount) return "Invalid bridge slot.";
-    if (!gt3_bridge_) gt3_bridge_ = std::make_unique<Gt3Bridge>();
+    if (!gt3_bridge_) {
+        gt3_bridge_ = std::make_unique<Gt3Bridge>();
+        gt3_bridge_->set_allow_duplicates(bridge_allow_duplicates_);
+    }
     if (const std::string err = gt3_bridge_->open_slot(slot, path); !err.empty()) {
         LOG_WARN("Could not open bridge disc %s: %s", path.c_str(), err.c_str());
         return err;
@@ -557,6 +562,17 @@ void App::set_bridge_enabled(size_t slot, bool on) {
     config_.set(section, "enabled", on ? "on" : "off");
     save_config();
     if (db_) sync_gt3_bridge();
+}
+
+void App::set_bridge_allow_duplicates(bool on) {
+    if (bridge_allow_duplicates_ == on) return;
+    bridge_allow_duplicates_ = on;
+    config_.set("bridge", "allow_duplicates", on ? "on" : "off");
+    save_config();
+    if (gt3_bridge_) {
+        gt3_bridge_->set_allow_duplicates(on);
+        if (db_) sync_gt3_bridge();
+    }
 }
 
 void App::sync_gt3_bridge() {
@@ -749,7 +765,10 @@ SDL_AppResult App::iterate() {
     SDL_UnlockMutex(dialog_mutex_);
     for (size_t s = 0; s < Gt3Bridge::kSlotCount; ++s) {
         if (!bridge_chosen[s].empty()) {
-            if (!gt3_bridge_) gt3_bridge_ = std::make_unique<Gt3Bridge>();
+            if (!gt3_bridge_) {
+                gt3_bridge_ = std::make_unique<Gt3Bridge>();
+                gt3_bridge_->set_allow_duplicates(bridge_allow_duplicates_);
+            }
             gt3_bridge_->set_slot_enabled(s, true);
             config_.set(s == Gt3Bridge::kConcept ? "gtc" : "gt3", "enabled", "on");
             bridge_errors_[s] = open_bridge_disc(s, bridge_chosen[s]);

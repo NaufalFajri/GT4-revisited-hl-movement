@@ -118,6 +118,8 @@ public:
     const Gt3Bridge* gt3_bridge_loaded() const { return gt3_bridge_.get(); }
     bool bridge_enabled(size_t slot) const { return gt3_bridge_ && gt3_bridge_->slot_enabled(slot); }
     void set_bridge_enabled(size_t slot, bool on);
+    bool bridge_allow_duplicates() const { return bridge_allow_duplicates_; }
+    void set_bridge_allow_duplicates(bool on);
     const std::string& bridge_error(size_t slot) const { return bridge_errors_[slot]; }
     // The discs opened before ([game] recent1.., the latest first), what each was then, and one taken off the list.
     std::vector<std::string> recent_discs() const;
@@ -352,6 +354,7 @@ private:
     std::unique_ptr<gt3r::AudioEngine> audio_;
     std::unique_ptr<Disc> disc_;
     std::unique_ptr<Gt3Bridge> gt3_bridge_;
+    bool bridge_allow_duplicates_ = false;
     std::array<std::string, Gt3Bridge::kSlotCount> bridge_errors_;
     std::array<std::string, Gt3Bridge::kSlotCount> bridge_dialog_results_;
     void sync_gt3_bridge();

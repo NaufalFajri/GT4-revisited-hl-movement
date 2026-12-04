@@ -720,6 +720,8 @@ private:
                 };
                 add_bridge_row(Gt3Bridge::kGt3, "Gran Turismo 3");
                 add_bridge_row(Gt3Bridge::kConcept, "Gran Turismo Concept");
+                rows_.choice("Allow duplicate", {"Off", "On"}, app.bridge_allow_duplicates(),
+                             [a](size_t i) { a->set_bridge_allow_duplicates(i == 1); });
             }
         }
         if (!app.vfs() || app.vfs()->mods().empty()) return;

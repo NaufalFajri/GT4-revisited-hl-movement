@@ -209,6 +209,16 @@ bool Gt3Bridge::any_enabled() const {
     return false;
 }
 
+bool Gt3Bridge::allow_duplicates() const {
+    std::lock_guard lock(mutex_);
+    return allow_duplicates_;
+}
+
+void Gt3Bridge::set_allow_duplicates(bool on) {
+    std::lock_guard lock(mutex_);
+    allow_duplicates_ = on;
+}
+
 const std::string& Gt3Bridge::slot_path(size_t slot) const {
     static const std::string kEmpty;
     if (slot >= kSlotCount) return kEmpty;
@@ -277,14 +287,19 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
 
     std::set<std::string> used_labels;
     for (const db::CarEntry& c : gt4_db.cars()) used_labels.insert(c.label);
+    std::set<std::string> seen_source_labels;
 
     for (Slot& s : slots_) {
         if (!s.vfs || !s.enabled) continue;
         LOG_INFO("Disc bridge [%s]: scanning %zu cars (donor=%s, fallback_brand=%s)", s.id.c_str(), s.db.cars().size(),
                  fallback_donor.c_str(), polyphony.empty() ? "donor" : polyphony.c_str());
 
-        size_t skipped_parts = 0, skipped_model = 0;
+        size_t skipped_parts = 0, skipped_model = 0, skipped_dup = 0;
         for (const gt3r::data::Car& c : s.db.cars()) {
+            if (!allow_duplicates_ && (used_labels.count(c.label) || !seen_source_labels.insert(c.label).second)) {
+                ++skipped_dup;
+                continue;
+            }
             const auto body = s.db.body(c.parts[5]);
             const auto chassis = s.db.chassis(c.parts[3]);
             const auto engine = s.db.engine(c.parts[6]);
@@ -372,8 +387,9 @@ std::vector<db::ModCarDef> Gt3Bridge::build_mod_cars(db::SpecDb& gt4_db, const s
             defs.push_back(std::move(d));
         }
 
-        if (skipped_parts || skipped_model)
-            LOG_INFO("Disc bridge [%s]: skipped %zu (missing parts) + %zu (missing model)", s.id.c_str(), skipped_parts, skipped_model);
+        if (skipped_parts || skipped_model || skipped_dup)
+            LOG_INFO("Disc bridge [%s]: skipped %zu (missing parts) + %zu (missing model) + %zu (duplicate)", s.id.c_str(),
+                     skipped_parts, skipped_model, skipped_dup);
     }
 
     return defs;

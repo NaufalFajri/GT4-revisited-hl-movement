@@ -299,10 +299,15 @@ private:
         const SDL_BlendMode blend = add ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND;
         Rect draw_at = at;
         if (!uv && img && img->width > 0 && img->height > 0 && at.w > 0 && at.h > 0 &&
-            path.find("piece/car_logo") != std::string::npos) {
-            const float w = at.h * float(img->width) / float(img->height);
+            (path.find("piece/car_logo") != std::string::npos || path.find("piece/crs_logo") != std::string::npos ||
+             path.find("piece/crs_map") != std::string::npos || path.find("piece/crs_mini") != std::string::npos)) {
+            const float scale = std::min(at.w / float(img->width), at.h / float(img->height));
+            const float w = float(img->width) * scale;
+            const float h = float(img->height) * scale;
             draw_at.x += (at.w - w) * 0.5f;
+            draw_at.y += (at.h - h) * 0.5f;
             draw_at.w = w;
+            draw_at.h = h;
         }
         if (m_.identity() && !uv && !corners && draw_at.w >= 0 && draw_at.h >= 0) {
             SDL_SetTextureColorMod(t, tint.r, tint.g, tint.b);

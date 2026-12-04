@@ -866,6 +866,14 @@ void Walls::each(s32 hint, F x0, F z0, F x1, F z1, std::vector<int>& out) const 
         if (z1 < p.z) c |= 8;
         return c;
     };
+    if (index_.empty()) {
+        for (size_t i = 0; i < points_.size(); ++i) {
+            const u32 a = code(points_[i]);
+            if (a != 0 && (a & code(points_[size_t(next(int(i)))])) != 0) continue;
+            out.push_back(int(i));
+        }
+        return;
+    }
     for (u32 k = first; k < end && k < index_.size(); ++k) {
         const int i = index_[k];
         if (i < 0 || size_t(i) >= points_.size()) continue;

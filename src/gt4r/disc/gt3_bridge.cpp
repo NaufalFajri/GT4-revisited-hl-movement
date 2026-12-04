@@ -2,6 +2,8 @@
 
 #include "base/config.h"
 #include "base/log.h"
+#include "formats/course/course_file.h"
+#include "formats/course/road.h"
 #include "formats/db/gt_db.h"
 #include "formats/gs_memory.h"
 #include "formats/menu/pmb.h"
@@ -136,8 +138,9 @@ std::optional<db::ModCarDef::TireSize> read_gt3_tire_size(const gt3r::data::CarD
 std::string classify_gt3_course(std::string_view base_label, u8 surface) {
     if (surface == 2) return "DirtAndSnowList";
     if (base_label == "akasaka" || base_label == "seattle" || base_label == "rome" || base_label == "ssr5" ||
-        base_label == "ssr5_wet" || base_label == "route5" || base_label == "route5_wet" || base_label == "ssr11" ||
-        base_label == "route11" || base_label == "clubman" || base_label == "tokyo")
+        base_label == "ssr5_wet" || base_label == "route5" || base_label == "route5_dry" || base_label == "route5_wet" ||
+        base_label == "ssr11" || base_label == "route11" || base_label == "route11_dry" || base_label == "clubman" ||
+        base_label == "tokyo")
         return "CityCourseList";
     if (base_label == "laguna" || base_label == "monaco" || base_label == "cote_d_azur")
         return "RealCircuitList";
@@ -198,6 +201,23 @@ std::vector<BridgedCourseDef> Gt3Bridge::build_courses(db::SpecDb& gt4_db) {
             def.category = classify_gt3_course(base, c.surface);
             def.surface = c.surface;
             def.is_reverse = is_rev;
+            if (const std::optional<Bytes> raw_crs = s.vfs->read(path)) {
+                try {
+                    const gt3r::course::CourseFile cf = gt3r::course::CourseFile::parse(*raw_crs);
+                    const ByteSpan gtrw = cf.section(*raw_crs, gt3r::course::kSlotRoad);
+                    if (gtrw.size() >= 4 && gtrw[0] == 'G' && gtrw[1] == 'T' && gtrw[2] == 'R' &&
+                        gtrw[3] == 'W') {
+                        const gt3r::course::Road rd = gt3r::course::Road::parse(gtrw);
+                        def.length_m = rd.length;
+                        float min_y = 1e30f, max_y = -1e30f;
+                        for (const auto& seg : rd.segments)
+                            for (const auto& v : seg.vertices)
+                                min_y = std::min(min_y, v.y), max_y = std::max(max_y, v.y);
+                        if (max_y > min_y) def.height_m = max_y - min_y;
+                    }
+                } catch (const std::exception&) {
+                }
+            }
 
             s.course_sources[gt4_label] = Gt3CourseSource{c.label, base, path, c.surface, is_rev};
             if (!is_rev) forward_idx[base] = defs.size();

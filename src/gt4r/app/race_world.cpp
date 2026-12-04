@@ -531,7 +531,9 @@ void RaceWorld::build_simulation() {
                     pace.start_speed = u8(std::lround(std::clamp(first.start_speed * 3.6f, 0.0f, 255.0f)));
                     const race::CourseStart cs = race::course_start(*app_.db(), setup_.course);
                     pace.strip = cs.strip, pace.start_look = u8(std::max(0, race::start_code_digit(cs.code, 3)));
-                    field_ = sim::ai::Field::open(*app_.disc(), setup_.course, *session_, computer, pace);
+                    const std::optional<Bytes> bridged_crs = app_.gt3_bridge() ? app_.gt3_bridge()->read_course_file(setup_.course) : std::nullopt;
+                    field_ = bridged_crs ? sim::ai::Field::open_course_bytes(*app_.disc(), *bridged_crs, *session_, computer, pace)
+                                         : sim::ai::Field::open(*app_.disc(), setup_.course, *session_, computer, pace);
                     // B-spec: the player's car's driver takes his commands.
                     if (computer_player_) field_->set_bspec(0);
                     for (size_t i = 0; i < setup_.entries.size(); ++i)
@@ -617,8 +619,13 @@ void RaceWorld::plan_starts(const sim::Program& program, std::vector<sim::Entry>
         const WorldEntry& we = i < overrides_.size() && overrides_[i] ? *overrides_[i] : setup_.entries[i];
         on_line = on_line || we.start_speed > 0 || !std::isnan(we.start_distance);
     }
-    if (on_line && !start_course_->has_lines() && app_.disc())
-        if (const std::optional<course::AiData> data = sim::ai::Field::read(*app_.disc(), setup_.course)) start_course_->add_lines(*data, sim::ai::Tables::load(program));
+    if (on_line && !start_course_->has_lines() && app_.disc()) {
+        std::optional<course::AiData> data;
+        if (app_.gt3_bridge())
+            if (const auto b = app_.gt3_bridge()->read_course_file(setup_.course)) data = sim::ai::Field::read_course_bytes(*b);
+        if (!data) data = sim::ai::Field::read(*app_.disc(), setup_.course);
+        if (data) start_course_->add_lines(*data, sim::ai::Tables::load(program));
+    }
     starts_.clear();
     for (size_t i = 0; i < entries.size(); ++i) {
         const WorldEntry& we = i < overrides_.size() && overrides_[i] ? *overrides_[i] : setup_.entries[i];

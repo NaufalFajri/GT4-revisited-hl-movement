@@ -900,11 +900,16 @@ public:
             if (gt3_road_ && app.disc()) try { // (Prologue's camera on a finished license test)
                     const sim::Program program = sim::Program::load(*app.disc());
                     const auto real = [&](u32 at) { return std::bit_cast<float>(program.w(at)); };
-                    if (is_license(setup.sequence)) // (the judge's pit zone, 0x42A670)
-                        if (const std::optional<course::AiData> data = sim::ai::Field::read(*app.disc(), setup.course)) {
+                    if (is_license(setup.sequence)) { // (the judge's pit zone, 0x42A670)
+                        std::optional<course::AiData> data;
+                        if (app.gt3_bridge())
+                            if (const auto b = app.gt3_bridge()->read_course_file(setup.course)) data = sim::ai::Field::read_course_bytes(*b);
+                        if (!data) data = sim::ai::Field::read(*app.disc(), setup.course);
+                        if (data) {
                             const sim::RoadGround ground(r);
                             pit_zone_ = race::prologue::pit_zone(sim::ai::CourseLines(*data, ground, sim::ai::Tables::load(program)));
                         }
+                    }
                     if (sim::PrologueProgram::locate(program).recognized()) finish_camera_.fov = real(0x504674), finish_camera_.pitch = real(0x504678), finish_camera_.distance = real(0x50467C);
                 } catch (const std::exception&) {
                 }
@@ -1656,7 +1661,10 @@ public:
         if (!lap.seed || !(r.car = lap.seed->solo(0)) || !lap.given.empty() || !disc_) return r;
         try {
             const std::vector<size_t> one{0};
-            r.planner = sim::ai::Field::open(*disc_, setup_.course, *r.car, one);
+            const std::optional<Bytes> bridged_crs =
+                app_ && app_->gt3_bridge() ? app_->gt3_bridge()->read_course_file(setup_.course) : std::nullopt;
+            r.planner = bridged_crs ? sim::ai::Field::open_course_bytes(*disc_, *bridged_crs, *r.car, one)
+                                    : sim::ai::Field::open(*disc_, setup_.course, *r.car, one);
             r.planner->set_shadow(0);
         } catch (const std::exception& e) {
             LOG_WARN("Drive: the lap's car runs without a driver of its own: %s", e.what());

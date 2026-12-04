@@ -49,6 +49,7 @@ struct BridgedCourseDef {
     u8 surface = 0;
     bool is_reverse = false;
     float length_m = 0;
+    float height_m = 0;
 };
 
 class Gt3Bridge {

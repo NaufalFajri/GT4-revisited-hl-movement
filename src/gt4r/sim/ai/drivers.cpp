@@ -120,6 +120,19 @@ std::optional<course::AiData> Field::read(Disc& disc, const std::string& course)
     return course::AiData::parse(data);
 }
 
+std::optional<course::AiData> Field::read_course_bytes(ByteSpan course_bytes) {
+    if (!course::CourseFile::looks_like_course(course_bytes)) return std::nullopt;
+    return course::ai_from_course(course::CourseFile::parse(course_bytes), course_bytes);
+}
+
+std::unique_ptr<Field> Field::open_course_bytes(Disc& disc, ByteSpan course_bytes, const Session& session,
+                                                std::span<const size_t> computer, const Pace& pace) {
+    const std::optional<course::AiData> data = read_course_bytes(course_bytes);
+    if (!data) throw std::runtime_error("ai: no driver lines in course file");
+    const Program program = Program::load(disc);
+    return std::make_unique<Field>(session, *data, program, computer, pace);
+}
+
 std::unique_ptr<Field> Field::open(Disc& disc, const std::string& course, const Session& session, std::span<const size_t> computer, const Pace& pace) {
     const std::optional<course::AiData> data = read(disc, course);
     if (!data) throw std::runtime_error("ai: no driver file crs/" + course + ".ad");

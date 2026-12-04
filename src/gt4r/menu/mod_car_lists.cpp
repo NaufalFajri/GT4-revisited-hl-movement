@@ -144,22 +144,22 @@ std::optional<std::pair<float, float>> mod_picture_size(Runtime& rt, const std::
                 std::string_view file = p.substr(slash + 1);
                 if (const size_t dot = file.rfind('.'); dot != std::string_view::npos) file = file.substr(0, dot);
                 const std::string label(file);
+                auto fit_box = [](std::optional<std::pair<float, float>> sz, float mw, float mh) {
+                    if (sz && (sz->first > mw || sz->second > mh)) {
+                        const float s = std::min(mw / sz->first, mh / sz->second);
+                        sz->first *= s, sz->second *= s;
+                    }
+                    return sz;
+                };
                 if (gt3->find(label)) {
                     if (folder == "car_mini" || folder == "car_pict") return gt3->car_picture_size(label, false);
-                    if (folder == "car_logo" || folder == "car_logo2") {
-                        auto sz = gt3->car_picture_size(label, true);
-                        if (sz && sz->second > 72.0f) {
-                            sz->first *= 72.0f / sz->second;
-                            sz->second = 72.0f;
-                        }
-                        return sz;
-                    }
+                    if (folder == "car_logo" || folder == "car_logo2") return fit_box(gt3->car_picture_size(label, true), 200.0f, 64.0f);
                     return std::nullopt;
                 }
                 if (gt3->find_course(label)) {
                     if (folder == "crs_mini" || folder == "crs_thumb") return gt3->course_picture_size(label, 0);
-                    if (folder == "crs_logo" || folder == "crs_logo2") return gt3->course_picture_size(label, 1);
-                    if (folder == "crs_map") return gt3->course_picture_size(label, 2);
+                    if (folder == "crs_logo" || folder == "crs_logo2") return fit_box(gt3->course_picture_size(label, 1), 200.0f, 64.0f);
+                    if (folder == "crs_map") return fit_box(gt3->course_picture_size(label, 2), 120.0f, 90.0f);
                     return std::nullopt;
                 }
             }
@@ -235,7 +235,10 @@ void add_mod_courses_to_lists(GameNatives& n) {
                 return false;
             };
             for (const BridgedCourseDef& c : d.db->extra_courses()) {
-                if (d.rt) d.rt->add_text("CourseName", c.label, c.name);
+                if (d.rt) {
+                    d.rt->add_text("CourseName", c.label, c.name);
+                    d.rt->add_text("CourseNameCaption", c.label, c.name);
+                }
                 if (c.is_reverse) continue;
                 std::vector<Value>* cat_rows = arcade_list_for(c.category);
                 if (!cat_rows) continue;
@@ -253,7 +256,7 @@ void add_mod_courses_to_lists(GameNatives& n) {
                     set_attr("has_reverse", Value::integer(!c.reverse_label.empty() ? 1 : 0));
                     set_attr("can_arcade", Value::integer(1));
                     set_attr("can_splitbattle", Value::integer(0));
-                    set_attr("height", Value::number(0.0f));
+                    set_attr("height", Value::number(c.height_m));
                     set_attr("length", Value::number(c.length_m));
                 }
                 if (!has_code(*cat_rows, c.label)) cat_rows->push_back(obj);
@@ -295,7 +298,10 @@ void add_mod_courses_to_lists(GameNatives& n) {
         }
         if (template_inst && template_inst->cls) {
             for (const BridgedCourseDef& c : d.db->extra_courses()) {
-                if (d.rt) d.rt->add_text("CourseName", c.label, c.name);
+                if (d.rt) {
+                    d.rt->add_text("CourseName", c.label, c.name);
+                    d.rt->add_text("CourseNameCaption", c.label, c.name);
+                }
                 if (course_data->find(c.label)) continue;
                 Value obj = template_inst->cls->make_object();
                 if (auto inst = obj.as<script::Instance>()) {

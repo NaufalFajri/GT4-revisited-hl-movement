@@ -68,7 +68,7 @@ public:
     }
     // Once a step. False once the camera has run its time (the race's own view follows).
     bool step();
-    bool active() const { return prologue_.active() || (motion_ && left_ > 0); }
+    bool active() const { return prologue_.active() || ((motion_ || fallback_) && left_ > 0); }
     // The view now; false when the camera has no shot. `car_body`: the followed car's body frame now (Prologue's path runs in it).
     bool pose(ViewPose& out, const gt3r::render::Mat4* car_body = nullptr) const;
     // The seconds of the dissolve this step begins (Prologue's; 0 none).
@@ -82,8 +82,10 @@ private:
 
     PrologueStartCamera prologue_;
     const CameraMotion* motion_ = nullptr;
+    bool fallback_ = false;
     bool replay_ = false;
     int left_ = 0; // steps
+    int total_ = 0;
     int clip_ = -1;
     float t_ = 0;
     course::Vec3 grid_pos_, car_pos_;

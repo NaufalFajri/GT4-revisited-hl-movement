@@ -520,9 +520,13 @@ std::string Runtime::translate(const Value& module, const std::string& page, con
             if (m)
                 if (const std::string* t = p->text().find(m->path() + "::" + page, key)) return *t;
         } else if (m) {
+            if (const auto p_it = added_text_.find(m->path()); p_it != added_text_.end())
+                if (const auto t = p_it->second.find(key); t != p_it->second.end()) return t->second;
             if (const std::string* t = p->text().find(m->path(), key)) return *t;
         }
     }
+    if (const auto p_it = added_text_.find("CourseName"); p_it != added_text_.end())
+        if (const auto t = p_it->second.find(key); t != p_it->second.end()) return t->second;
     return key;
 }
 

@@ -110,6 +110,8 @@ void StartCamera::begin(const CameraMotion* motion, bool replay, int hold_steps,
     motion_ = motion && !motion->clips.empty() ? motion : nullptr;
     replay_ = replay;
     left_ = std::max(0, replay ? hold_steps + 60 : hold_steps - 60);
+    total_ = left_;
+    fallback_ = !motion_ && left_ > 0;
     clip_ = -1, t_ = 0;
     grid_pos_ = grid.pos, grid_heading_ = grid.heading;
     car_pos_ = car.position, car_heading_ = car_heading(car);
@@ -118,17 +120,42 @@ void StartCamera::begin(const CameraMotion* motion, bool replay, int hold_steps,
 
 bool StartCamera::step() {
     if (prologue_.step()) return true;
-    if (!motion_ || left_ <= 0) return false;
+    if ((!motion_ && !fallback_) || left_ <= 0) return false;
     --left_;
-    const int c = choose(float(left_) / 60);
-    if (c != clip_) clip_ = c, t_ = 0;
-    else t_ += 1.0f / 60;
+    if (motion_) {
+        const int c = choose(float(left_) / 60);
+        if (c != clip_) clip_ = c, t_ = 0;
+        else t_ += 1.0f / 60;
+    }
     return left_ > 0;
 }
 
 bool StartCamera::pose(ViewPose& out, const gt3r::render::Mat4* car_body) const {
     if (prologue_.active()) return car_body && prologue_.pose(*car_body, out);
-    if (!active() || clip_ < 0) return false;
+    if (!active()) return false;
+    if (fallback_) {
+        const float u = total_ > 0 ? 1.0f - float(left_) / float(total_) : 1.0f;
+        const RVec origin = rv(car_pos_);
+        const float h = car_heading_;
+        const RVec ahead{std::sin(h), 0, std::cos(h)}, up_axis{0, 1, 0};
+        const RVec across = render::cross(ahead, up_axis);
+        // Sweep from front-quarter low shot around to behind the car as the countdown finishes.
+        const float ang = (1.0f - u) * 2.2f;
+        const float dist = 5.0f + (1.0f - u) * 2.5f;
+        const float height = 1.6f + std::sin(u * 3.14159f) * 1.1f;
+        const RVec eye = origin - ahead * (std::cos(ang) * dist) + across * (std::sin(ang) * dist) + up_axis * height;
+        const RVec look = origin + up_axis * 0.7f;
+        const RVec fwd = render::normalize(look - eye);
+        const RVec right = render::normalize(render::cross(fwd, up_axis));
+        const RVec up = render::cross(right, fwd);
+        out.eye = eye;
+        out.view.m = {right.x, up.x, -fwd.x, 0, right.y, up.y, -fwd.y, 0, right.z, up.z, -fwd.z, 0,
+                      -render::dot(right, eye), -render::dot(up, eye), render::dot(fwd, eye), 1};
+        out.fov = 0.75f;
+        out.body_hidden = false;
+        return true;
+    }
+    if (clip_ < 0) return false;
     const MotionClip& clip = motion_->clips[size_t(clip_)];
     const MotionPose m = motion_pose(clip, t_);
     // The anchor: the long clip at the grid's first place, the others at the followed car.

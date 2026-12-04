@@ -191,8 +191,11 @@ public:
     // With the course's driver file read from the disc (crs/<course>.ad). Throws std::runtime_error without one.
     static std::unique_ptr<Field> open(Disc& disc, const std::string& course, const Session& session, std::span<const size_t> computer,
                                        const Pace& pace = {});
+    static std::unique_ptr<Field> open_course_bytes(Disc& disc, ByteSpan course_bytes, const Session& session,
+                                                    std::span<const size_t> computer, const Pace& pace = {});
     // The file of a course (crs/<course>.ad), nullopt when the disc has none.
     static std::optional<course::AiData> read(Disc& disc, const std::string& course);
+    static std::optional<course::AiData> read_course_bytes(ByteSpan course_bytes);
 
     // The inputs during a start's countdown: the engines held around their shift speed.
     void hold(std::span<race::CarInput> inputs);

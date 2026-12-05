@@ -842,6 +842,15 @@ std::optional<std::pair<float, float>> Gt3Bridge::course_picture_size(const std:
     const Gt3CourseSource* src = nullptr;
     const Slot* s = find_slot_for_course_locked(gt4_label, &src);
     if (!s || !src) return std::nullopt;
+    if (kind == 0) {
+        if (!s->stills_loaded) {
+            s->stills_loaded = true;
+            s->course_previews.load(*s->vfs);
+        }
+        const gt3r::video::RgbaImage* img = s->course_previews.image(src->gt3_label, true);
+        if (!img && src->reverse) img = s->course_previews.image(src->base_label, true);
+        if (img && img->width > 0 && img->height > 0) return std::pair{float(img->width), float(img->height)};
+    }
     init_pictures_locked(*s);
     const auto& map = kind == 0 ? s->course_thumbs : kind == 1 ? s->course_logos : s->course_maps;
     auto it = map.find(src->gt3_label);
@@ -855,6 +864,21 @@ std::optional<gt3r::Tex1::Image> Gt3Bridge::read_course_picture(const std::strin
     const Gt3CourseSource* src = nullptr;
     const Slot* s = find_slot_for_course_locked(gt4_label, &src);
     if (!s || !src) return std::nullopt;
+    if (kind == 0) {
+        if (!s->stills_loaded) {
+            s->stills_loaded = true;
+            s->course_previews.load(*s->vfs);
+        }
+        const gt3r::video::RgbaImage* img = s->course_previews.image(src->gt3_label, true);
+        if (!img && src->reverse) img = s->course_previews.image(src->base_label, true);
+        if (img && img->width > 0 && img->height > 0 && !img->rgba.empty()) {
+            gt3r::Tex1::Image out;
+            out.width = img->width;
+            out.height = img->height;
+            out.rgba = img->rgba;
+            return out;
+        }
+    }
     init_pictures_locked(*s);
     const auto& map = kind == 0 ? s->course_thumbs : kind == 1 ? s->course_logos : s->course_maps;
     auto it = map.find(src->gt3_label);
